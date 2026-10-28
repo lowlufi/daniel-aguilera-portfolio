@@ -1347,7 +1347,7 @@ export function paso(
   const o = opsDe(m.tipo, m.nivel);
   const ficha = MISILES[m.tipo];
   const e = progreso(m.nivel);
-  const nTrozos = Math.max(1, Math.ceil(dt * 120 - 1e-9));
+  const nTrozos = Math.max(1, Math.ceil(dt * 120 - 0.1));
   const h = dt / nTrozos;
   // el blanco avanza dentro del frame
   let ob: Movil | null = null;

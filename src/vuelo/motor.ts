@@ -23,6 +23,7 @@ import * as MS from './misiles';
 import * as FU from './fuegos';
 import { dibujarMisilEnemigo } from './misiles-dibujo';
 import * as E from './estelas';
+import * as LT from './lote';
 import { apagarLienzo, dibujarFondo, dibujarLucesSuelo, fondoListo, fondoPendiente, lucesDeSuelo, nombreZona, pedirFondo, precalentarFondo, zonaAltitud, type LucesSuelo, type Paisaje } from './fondo';
 import type { Avion, Cuerpo, Mando, Misil, ModeloAvion, Movil, Piloto, Vehiculo, Bomba, BombaTipo } from './fisica-tipos';
 import { CASA, NOMBRE, PILOTOS, pilotoGuardado } from './pilotos';
@@ -749,10 +750,13 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   } catch {
     /* private mode */
   }
-  /** Most real canvas pixels per CSS pixel at the current step. */
+  /**
+   * Most real canvas pixels per CSS pixel at the current step: never more than
+   * the screen has (the top step used to be unbounded, so at the far zooms a
+   * computer drew up to 16× the pixels it showed: 5760×3600 at 1/4 zoom).
+   */
   function pxPorCss() {
-    const k = NIVELES[calidad.nivel].css;
-    return k === Infinity ? Infinity : Math.min(k, Math.max(1, window.devicePixelRatio || 1));
+    return Math.min(NIVELES[calidad.nivel].css, Math.max(1, window.devicePixelRatio || 1));
   }
   /** Moves to step `n` (clamped to what this device allows) and applies it. */
   function aplicarCalidad(n: number) {
@@ -5935,8 +5939,11 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     };
     // Open water under the action: the lights are mirrored on it.
     const ySuperficie = s.mapa === 'oceano' || (s.mapa === 'tormenta' && s.despeje > 0.2) ? sy(OC.NIVEL_MAR) : -1;
+    // The trails' thousands of sprites go to the GPU in one batch (lote.ts), laid here in one piece.
+    const lote = LT.empezar(g);
     for (const e of s.estelas) E.dibujarEstela(g, e, toScreen, s.t);
     for (const sh of s.shots) if (sh.estela) E.dibujarEstela(g, sh.estela, toScreen, s.t);
+    if (lote) LT.terminar();
     for (const sh of s.shots) {
       if (sh.enemy) {
         const mx = sx(sh.m.x), my = sy(sh.m.y);
@@ -7008,8 +7015,11 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     const dtCuadro = dt;
     if (!s.paused) {
       s.comboT = Math.max(0, s.comboT - dt);
-      // Small fixed-ish substeps keep fast missiles from tunnelling.
-      const n = Math.ceil(dt / (1 / 120));
+      // Small fixed-ish substeps keep fast missiles from tunnelling. A frame is
+      // never exactly 1/60 or 1/120 s (16.7–16.8 ms): the tolerance keeps the
+      // jitter from adding a whole extra substep (3 instead of 2 at 60 Hz, 2
+      // instead of 1 at 120 Hz).
+      const n = Math.max(1, Math.ceil(dt * 120 - 0.1));
       dt /= n;
       for (let i = 0; i < n; i++) step(dt);
     }
@@ -7041,7 +7051,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   };
   raf = requestAnimationFrame(frame);
 
-  if (import.meta.env.DEV) (window as unknown as { __vuelo: unknown }).__vuelo = { s, input, view, fit, zoom, calidad, JF, HG, cambiarMapa, prepararTormenta, cambiarAvion, impactoBomba, hurtFighter, MS, GR, G, AE, CZ, FA, AB, ground, abatirAereo, hurtCar, spawnAir, A, AD, drawPlaneGiro, mar, AG, blast };
+  if (import.meta.env.DEV) (window as unknown as { __vuelo: unknown }).__vuelo = { s, input, view, fit, zoom, calidad, start, nextWave, step, draw, LT, JF, HG, cambiarMapa, prepararTormenta, cambiarAvion, impactoBomba, hurtFighter, MS, GR, G, AE, CZ, FA, AB, ground, abatirAereo, hurtCar, spawnAir, A, AD, drawPlaneGiro, mar, AG, blast };
 
   return {
     start,

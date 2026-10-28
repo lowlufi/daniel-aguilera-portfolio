@@ -548,7 +548,7 @@ export function pasoAvion(
   if (!(dt > 0)) return ev;
   dt = Math.min(dt, 0.1);
   sanear(a, m);
-  const n = Math.max(1, Math.ceil(dt / H_MAX - 1e-9));
+  const n = Math.max(1, Math.ceil(dt / H_MAX - 0.1));
   const h = dt / n;
   const mx = clamp(fin(mando.x), -1, 1);
   const my = clamp(fin(mando.y), -1, 1);
@@ -844,7 +844,7 @@ export function empujar(a: Avion, m: ModeloAvion, ix: number, iy: number): void 
 
 /** Implicit quadratic-drag step: stable for any dt and any drag. */
 function pasoArrastre(c: Cuerpo, dt: number, vientoX: number, k: number, ax = 0): void {
-  const n = Math.max(1, Math.ceil(dt / (1 / 120)));
+  const n = Math.max(1, Math.ceil(dt * 120 - 0.1));
   const h = dt / n;
   for (let i = 0; i < n; i++) {
     const rx = c.vx - vientoX;

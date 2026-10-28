@@ -39,7 +39,7 @@ const subpasos = (dt: number) => {
   dt = fin(dt);
   if (dt <= 0) return { n: 0, h: 0 };
   dt = Math.min(dt, 0.25); // un tirón de pestaña no debe teletransportar nada
-  const n = Math.ceil(dt / H_MAX - 1e-9);
+  const n = Math.max(1, Math.ceil(dt / H_MAX - 0.1));
   return { n, h: dt / n };
 };
 /** Pendiente del suelo (dy/dx) por diferencia central. */

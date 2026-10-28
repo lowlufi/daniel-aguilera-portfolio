@@ -1,5 +1,7 @@
 import { tone } from '../game/dulce';
 import { altoVista, anchoVista } from './lienzo';
+import { hueco, poner, type Hueco } from './atlas';
+import * as LT from './lote';
 
 /*
  * Estelas de misil en estilo «dulce»: pixel art pastel sin anti-aliasing.
@@ -109,6 +111,13 @@ const CS = 7;
 
 // Tipos de sprite.
 const HUMO_LINEA = 0, HUMO_CUERPO = 1, FUEGO_LINEA = 2, FUEGO_CUERPO = 3, CHISPA = 4, FOGONAZO = 5, HUMO_LUZ = 6;
+/**
+ * Bolita de humo que se desvanece, ya compuesta: contorno y cuerpo con el alfa
+ * `(tipo - HUMO_TENUE + 1) / 4` puestos uno sobre otro (tipos 7, 8 y 9). Poner
+ * dos capas translúcidas sobre el fondo da lo mismo que poner primero una
+ * encima de la otra y después el par, así que es el mismo dibujo en una llamada.
+ */
+const HUMO_TENUE = 7;
 
 type Paleta = {
   /** Por etapa (0 tibio, 1 humo, 2 pálido). */
@@ -119,7 +128,7 @@ type Paleta = {
   brillo: string;
   nucleo: string;
   /** Sprites, índice ((tipo·4 + variante)·16 + radio). */
-  spr: (HTMLCanvasElement | undefined)[];
+  spr: (Hueco | undefined)[];
   /** Una sub-paleta por color de `paleta` (chispas de colores, humo arcoíris). */
   subs: Paleta[];
 };
@@ -162,11 +171,17 @@ function disco(g: CanvasRenderingContext2D, cx: number, cy: number, r: number, c
   }
 }
 
-function construir(pal: Paleta, tipo: number, v: number, r: number): HTMLCanvasElement {
-  const R = tipo === HUMO_LINEA || tipo === FUEGO_LINEA ? r + 1 : tipo === FOGONAZO ? r + 4 : tipo === CHISPA ? 2 : r;
-  const c = document.createElement('canvas');
-  c.width = c.height = 2 * R + 1;
-  const g = c.getContext('2d')!;
+function construir(pal: Paleta, tipo: number, v: number, r: number): Hueco {
+  const R = tipo === HUMO_LINEA || tipo === FUEGO_LINEA || tipo >= HUMO_TENUE ? r + 1 : tipo === FOGONAZO ? r + 4 : tipo === CHISPA ? 2 : r;
+  const h = hueco(2 * R + 1);
+  const g = h.g;
+  g.save();
+  g.translate(h.x, h.y);
+  if (tipo >= HUMO_TENUE) {
+    g.globalAlpha = (tipo - HUMO_TENUE + 1) * 0.25;
+    disco(g, R, R, r + 1, pal.linea[v]);
+    disco(g, R, R, r, pal.relleno[v]);
+  }
   switch (tipo) {
     case HUMO_LINEA:
       disco(g, R, R, r + 1, pal.linea[v]);
@@ -224,7 +239,8 @@ function construir(pal: Paleta, tipo: number, v: number, r: number): HTMLCanvasE
       break;
     }
   }
-  return c;
+  g.restore();
+  return h;
 }
 
 /** Dibuja el sprite (tipo, variante, radio) centrado en (x, y). */
@@ -233,8 +249,19 @@ function pon(g: CanvasRenderingContext2D, pal: Paleta, tipo: number, v: number, 
   else if (r > MAX_R) r = MAX_R;
   const k = ((tipo << 2) + v) * 16 + r;
   const s = pal.spr[k] ?? (pal.spr[k] = construir(pal, tipo, v, r));
-  const o = (s.width - 1) >> 1;
-  g.drawImage(s, x - o, y - o);
+  const o = (s.w - 1) >> 1;
+  if (LT.juntando()) LT.sprite(s, x - o, y - o, alfaLote);
+  else poner(g, s, x - o, y - o);
+}
+/** Alfa propio del sprite dentro del lote WebGL (el del lienzo ya va aparte, ver lote.ts). */
+let alfaLote = 1;
+/** Un píxel de color: al lote si se está juntando, si no un fillRect. */
+function punto(g: CanvasRenderingContext2D, x: number, y: number, color: string) {
+  if (LT.juntando()) LT.rect(x, y, 1, 1, color, 1);
+  else {
+    g.fillStyle = color;
+    g.fillRect(x, y, 1, 1);
+  }
 }
 
 const paletas = new WeakMap<EstiloEstela, Paleta>();
@@ -513,10 +540,16 @@ export function dibujarEstela(
   for (let i = 0; i < nb; i++) {
     const a = bA[i];
     if (a === 4) continue;
-    g.globalAlpha = alfa0 * a * 0.25;
     const q = arco ? pal.subs[bC[i]] : pal;
-    pon(g, q, HUMO_LINEA, bE[i], bR[i], bX[i], bY[i]);
-    pon(g, q, HUMO_CUERPO, bE[i], bR[i], bX[i], bY[i]);
+    if (alfa0 === 1) pon(g, q, HUMO_TENUE + a - 1, bE[i], bR[i], bX[i], bY[i]);
+    else {
+      g.globalAlpha = alfa0 * a * 0.25;
+      alfaLote = a * 0.25;
+      pon(g, q, HUMO_LINEA, bE[i], bR[i], bX[i], bY[i]);
+      pon(g, q, HUMO_CUERPO, bE[i], bR[i], bX[i], bY[i]);
+      g.globalAlpha = alfa0;
+      alfaLote = 1;
+    }
   }
   g.globalAlpha = alfa0;
   // 1b) Humo opaco: todos los contornos, luego todos los cuerpos y por último
@@ -593,16 +626,10 @@ export function dibujarEstela(
       // purpurina: titila entre estrellita, punto blanco y nada
       const f = (tic + i * 3) % 4;
       if (u < 0.5 && f < 2) pon(g, cp, CHISPA, f === 0 ? 0 : 1, 0, x, y);
-      else if (f !== 3) {
-        g.fillStyle = f === 2 ? '#ffffff' : cp.brillo;
-        g.fillRect(x, y, 1, 1);
-      }
+      else if (f !== 3) punto(g, x, y, f === 2 ? '#ffffff' : cp.brillo);
     } else if (u < 0.35) pon(g, cp, CHISPA, 0, 0, x, y);
     else if (u < 0.7) pon(g, cp, CHISPA, 1, 0, x, y);
-    else if ((tic + i) % 2) {
-      g.fillStyle = cp.brillo;
-      g.fillRect(x, y, 1, 1);
-    }
+    else if ((tic + i) % 2) punto(g, x, y, cp.brillo);
   }
 
   // 4) Fogonazo del motor.

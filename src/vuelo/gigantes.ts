@@ -483,7 +483,7 @@ function pasoInfanteria(u: Unidad, vista: Vista, dt: number, suelo: (x: number) 
   const a = vista.avion;
   // Ragdoll (alive or not): ballistic, bounces once, then lands.
   if (u.estado === 'aire') {
-    const n = Math.ceil(dt / (1 / 120));
+    const n = Math.max(1, Math.ceil(dt * 120 - 0.1));
     const h = dt / n;
     for (let i = 0; i < n; i++) {
       u.vy -= G_RAG * h;

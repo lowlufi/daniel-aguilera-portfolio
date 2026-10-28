@@ -3,6 +3,7 @@ import { P } from '../game/dulce';
 import type { ModeloAvion, Piloto } from './fisica-tipos';
 import { anchoLetrero, escribir } from './fondo';
 import { LOOKS_EXTRA, PAINT_EXTRA } from './aviones-extra';
+import { hueco, poner, type Hueco } from './atlas';
 
 /*
  * Sprites and scenery for the plane game, in the same "dulce" look as the
@@ -2543,13 +2544,32 @@ const SHROUDS = [-0.9, -0.33, 0.33, 0.9];
 
 /* ── Explosions, smoke and sparks ────────────────────────────────────────── */
 
+/**
+ * Each puff (shade, alpha step, radius) is drawn once on the sprite sheet with
+ * both discs already laid one over the other at that alpha: the same pixels as
+ * laying them on the sky one by one, in one call instead of a row per line.
+ */
+const bocanadas: (Hueco | undefined)[] = [];
 export function drawPuff(g: Ctx, x: number, y: number, r: number, dark: boolean, alpha: number) {
-  g.globalAlpha = Math.round(alpha * 4) / 4;
-  if (g.globalAlpha > 0) {
-    D.disc(g, x, y, Math.max(1, Math.round(r)), dark ? '#8a7aa8' : '#c8c0e0');
-    D.disc(g, x - 1, y - 1, Math.max(1, Math.round(r) - 1), dark ? '#a898c4' : '#f4f0ff');
-  }
   g.globalAlpha = 1;
+  const a = Math.round(alpha * 4);
+  if (a <= 0) return;
+  const ri = Math.max(1, Math.round(r));
+  const k = (ri * 5 + Math.min(4, a)) * 2 + (dark ? 1 : 0);
+  let h = bocanadas[k];
+  if (!h) {
+    // Room for both discs: the second sits 1 px up and to the left.
+    const c = ri + 1;
+    h = bocanadas[k] = hueco(2 * ri + 3);
+    const hg = h.g;
+    hg.save();
+    hg.translate(h.x, h.y);
+    hg.globalAlpha = Math.min(4, a) / 4;
+    D.disc(hg, c, c, ri, dark ? '#8a7aa8' : '#c8c0e0');
+    D.disc(hg, c - 1, c - 1, Math.max(1, ri - 1), dark ? '#a898c4' : '#f4f0ff');
+    hg.restore();
+  }
+  poner(g, h, Math.round(x) - ri - 1, Math.round(y) - ri - 1);
 }
 
 /* ── Ground, scenery and the pantry ──────────────────────────────────────── */

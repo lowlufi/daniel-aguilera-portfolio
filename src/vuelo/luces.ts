@@ -55,6 +55,29 @@ function idColor(c: string): number {
   return i;
 }
 
+/**
+ * Píxeles sueltos de un color en un lienzo nuevo, escritos en un búfer y
+ * puestos de una vez (un halo grande eran ~9000 fillRect: un tirón la primera
+ * vez que estallaba algo así de grande). Mismo resultado que los fillRect de 1 px.
+ */
+function pixeles(g: CanvasRenderingContext2D, w: number, h: number, color: string) {
+  g.fillStyle = color;
+  g.fillRect(0, 0, 1, 1);
+  const muestra = g.getImageData(0, 0, 1, 1).data;
+  g.clearRect(0, 0, 1, 1);
+  const img = g.createImageData(w, h);
+  const d = new Uint32Array(img.data.buffer);
+  const v = new Uint32Array(new Uint8ClampedArray([muestra[0], muestra[1], muestra[2], muestra[3]]).buffer)[0];
+  return {
+    pon(x: number, y: number) {
+      d[y * w + x] = v;
+    },
+    listo() {
+      g.putImageData(img, 0, 0);
+    },
+  };
+}
+
 const sprLuz: (HTMLCanvasElement | undefined)[] = [];
 /** Disco tramado: centro lleno, damero, borde a 25 %. `par` = fase de la trama. */
 function halo(col: number, r: number, par: number): HTMLCanvasElement {
@@ -64,7 +87,7 @@ function halo(col: number, r: number, par: number): HTMLCanvasElement {
     s = document.createElement('canvas');
     s.width = s.height = 2 * r + 1;
     const g = s.getContext('2d')!;
-    g.fillStyle = colores[col];
+    const px = pixeles(g, s.width, s.height, colores[col]);
     const r1 = r * 0.4, r2 = r * 0.72;
     const rr = r * r + r * 0.6;
     for (let dy = -r; dy <= r; dy++)
@@ -75,8 +98,9 @@ function halo(col: number, r: number, par: number): HTMLCanvasElement {
         const d = Math.sqrt(d2);
         // 4×4: el borde solo enciende 1 de cada 4 (dos en diagonal).
         const cuarto = (dx & 1) === 0;
-        if (d <= r1 || (d <= r2 && ch === 0) || (d > r2 && ch === 0 && cuarto)) g.fillRect(dx + r, dy + r, 1, 1);
+        if (d <= r1 || (d <= r2 && ch === 0) || (d > r2 && ch === 0 && cuarto)) px.pon(dx + r, dy + r);
       }
+    px.listo();
     sprLuz[k] = s;
   }
   return s;
@@ -93,13 +117,14 @@ function elipse(rx: number, par: number): HTMLCanvasElement {
     s.width = 2 * rx + 1;
     s.height = 2 * ry + 1;
     const g = s.getContext('2d')!;
-    g.fillStyle = SOMBRA;
+    const px = pixeles(g, s.width, s.height, SOMBRA);
     for (let dy = -ry; dy <= ry; dy++)
       for (let dx = -rx; dx <= rx; dx++) {
         const u = (dx * dx) / (rx * rx + 0.5) + (dy * dy) / (ry * ry + 0.5);
         if (u > 1) continue;
-        if (u < 0.45 || ((dx + dy + par) & 1) === 0) g.fillRect(dx + rx, dy + ry, 1, 1);
+        if (u < 0.45 || ((dx + dy + par) & 1) === 0) px.pon(dx + rx, dy + ry);
       }
+    px.listo();
     sprSombra[k] = s;
   }
   return s;
