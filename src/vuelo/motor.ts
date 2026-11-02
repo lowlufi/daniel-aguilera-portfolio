@@ -1302,52 +1302,56 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   function fit() {
     const cw = Math.max(1, box.clientWidth);
     const ch = Math.max(1, box.clientHeight);
-    let sc = Math.max(1, Math.round(ch / 250));
-    while (sc > 1 && cw / sc < 300) sc--;
-    // Zoom levels: two closer steps (big pixels, while the view stays at least
-    // ~200 px wide), the whole-number scales down to 1:1, then farther steps
-    // (3/4 and 1/2; on sharp screens also 1/3 for a very wide view).
-    view.levels = [];
-    // Closer: up to three extra steps while the view stays at least ~170 px wide.
-    for (let e = sc + 3; e > sc; e--) if (cw / e >= 170) view.levels.push(e);
-    for (let e = sc; e >= 1; e--) {
-      view.levels.push(e);
-      // A half step between 2× and 1× (and 3× and 2×) for finer control.
-      if (e === 2 || e === 3) view.levels.push(e - 0.5);
-    }
-    // Farther: 3/4, 5/8, 1/2, 2/5; on sharp screens 1/3, and on computers 1/4 for a huge view.
-    view.levels.push(0.75, 0.625, 0.5, 0.4);
-    if ((window.devicePixelRatio || 1) >= 2 && !view.sinLejos) view.levels.push(1 / 3);
-    if (!view.touch && !view.sinLejos) view.levels.push(0.25);
-    // Keep the scale the player chose (1:1 by default) when the window changes.
+    const dpr = Math.max(0.5, window.devicePixelRatio || 1);
+    /*
+     * Zoom levels, in screen pixels per art pixel (k). Pixel art only looks
+     * right when every art pixel covers a whole number of the screen's pixels:
+     * the old steps (2.5×, 1.5×, 3/4, 5/8, 2/5 of a CSS pixel) landed on 1.25 or
+     * 1.5 screen pixels, so some art pixels came out double and others single and
+     * the sprites wobbled as they moved. Now: whole k closer in, and exact
+     * fractions (1/2, 1/3, 1/4: every 2nd/3rd/4th art pixel, evenly) far out.
+     */
+    let k0 = Math.max(1, Math.round((ch / 250) * dpr));
+    while (k0 > 1 && (cw * dpr) / k0 < 300) k0--;
+    const ks: number[] = [];
+    // Closer: up to three extra steps while the view stays at least ~170 CSS px wide.
+    for (let k = k0 + 3; k > k0; k--) if ((cw * dpr) / k >= 170) ks.push(k);
+    // Farthest view, as before: a quarter of a CSS pixel on computers, a third on
+    // sharp phones, 2/5 when the quality governor asks for less to draw.
+    const minSc = view.sinLejos ? 0.4 : view.touch ? (dpr >= 2 ? 1 / 3 : 0.4) : 0.25;
+    for (let k = k0; k >= 1; k--) if (k === k0 || k / dpr >= minSc - 1e-6) ks.push(k);
+    // Farther: half, a third and a quarter of a screen pixel.
+    for (const k of [1 / 2, 1 / 3, 1 / 4]) if (k / dpr >= minSc - 1e-6) ks.push(k);
+    view.levels = ks.map((k) => k / dpr);
+    // Keep the scale the player chose (1 CSS px by default) when the window changes.
     let best = 0;
-    for (let i = 0; i < view.levels.length; i++) if (Math.abs(view.levels[i] - view.want) < Math.abs(view.levels[best] - view.want)) best = i;
+    for (let i = 0; i < view.levels.length; i++) if (Math.abs(Math.log(view.levels[i] / view.want)) < Math.abs(Math.log(view.levels[best] / view.want))) best = i;
     // Auto zoom: fast flight pulls the camera one step farther out.
     view.zi = Math.min(view.levels.length - 1, best + view.auto);
-    sc = view.levels[view.zi];
+    const k = ks[view.zi];
+    const sc = k / dpr;
     view.s = sc;
     view.vw = Math.ceil(cw / sc);
     view.vh = Math.ceil(ch / sc);
-    // Render resolution: at the far zooms a virtual pixel is smaller than a CSS
-    // pixel, and the canvas used to have more pixels than the screen itself (at
-    // 1/3 on a phone, 2745×1236 for a 915 px wide view). It never needs more
-    // than the screen shows, and the quality governor caps it lower on a phone
-    // that can't keep up (`calidad`): the biggest lever there is, as the GPU
-    // fills every one of those pixels each frame. Drawing stays in virtual
-    // pixels, scaled by (rx, ry) (see draw).
-    const tope = pxPorCss();
-    const r = Math.min(1, tope * sc);
-    const w = Math.max(1, Math.round(view.vw * r));
-    const h = Math.max(1, Math.round(view.vh * r));
+    // Render resolution: canvas pixels per art pixel (r). Never more than the
+    // screen shows, capped lower by the quality governor on a phone that can't
+    // keep up (`calidad`), and always so that one canvas pixel is a whole
+    // number (D) of screen pixels: crisp, even pixels at every zoom.
+    const rmax = Math.min(1, pxPorCss() * sc);
+    const D = Math.max(1, Math.ceil(k / rmax - 1e-6));
+    const r = k / D;
+    const w = Math.max(1, Math.ceil(view.vw * r));
+    const h = Math.max(1, Math.ceil(view.vh * r));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
     }
-    view.rx = w / view.vw;
-    view.ry = h / view.vh;
+    view.rx = r;
+    view.ry = r;
     fijarVista(canvas, view.vw, view.vh);
-    canvas.style.width = `${view.vw * sc}px`;
-    canvas.style.height = `${view.vh * sc}px`;
+    // Shown at exactly D screen pixels per canvas pixel.
+    canvas.style.width = `${(w * D) / dpr}px`;
+    canvas.style.height = `${(h * D) / dpr}px`;
     gPantalla.imageSmoothingEnabled = false;
   }
   /**

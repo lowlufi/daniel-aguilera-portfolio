@@ -19,7 +19,6 @@
  */
 import { altoVista, anchoVista } from './lienzo';
 import { hueco, type Hueco } from './atlas';
-import * as LT from './lote';
 
 /* ── Constantes ─────────────────────────────────────────────────────────── */
 
@@ -228,8 +227,7 @@ export function dibujarLuces(
   const op = g.globalCompositeOperation, alfa0 = g.globalAlpha;
   g.imageSmoothingEnabled = false;
   g.globalCompositeOperation = 'lighter';
-  // The halos add up, so they all go to the GPU in one batch (lote.ts), laid with 'lighter'.
-  const lote = LT.empezar(g, true);
+  // At most 64 halos: drawn straight (a GPU batch costs a full-screen copy, more than they do).
   const W = anchoVista(g) + MARGEN, H = altoVista(g) + MARGEN;
   const cuadro = Math.floor(t * 30);
   const base = 0.5 + 0.5 * noche, crece = 1 + 0.3 * noche;
@@ -244,25 +242,18 @@ export function dibujarLuces(
     const x = Math.round(q[0]), y = Math.round(q[1]);
     if (x < -MARGEN || y < -MARGEN || x > W || y > H) continue;
     const h = halo(L.col[i], r, (x + y) & 1);
-    if (lote) LT.sprite(h, x - r, y - r, a * base);
-    else {
-      g.globalAlpha = alfa0 * a * base;
-      g.drawImage(h.c, h.x, h.y, h.w, h.h, x - r, y - r, h.w, h.h);
-    }
+    g.globalAlpha = alfa0 * a * base;
+    g.drawImage(h.c, h.x, h.y, h.w, h.h, x - r, y - r, h.w, h.h);
     // Reflection on the water: half height, wobbling sideways, fading with the gap.
     if (ySup >= 0 && y < ySup && ySup - y < REFLEJO) {
       const k = 1 - (ySup - y) / REFLEJO;
       const ry = Math.max(1, r >> 1);
       const yr = ySup + 2 + Math.round((ySup - y) * 0.3);
       const dx = ((cuadro >> 1) + L.sem[i]) & 1 ? 1 : -1;
-      if (lote) LT.spriteEsc(h, x - r + dx, yr - (ry >> 1), 2 * r + 1, ry + 1, a * k * (0.18 + 0.32 * noche));
-      else {
-        g.globalAlpha = alfa0 * a * k * (0.18 + 0.32 * noche);
-        g.drawImage(h.c, h.x, h.y, h.w, h.h, x - r + dx, yr - (ry >> 1), 2 * r + 1, ry + 1);
-      }
+      g.globalAlpha = alfa0 * a * k * (0.18 + 0.32 * noche);
+      g.drawImage(h.c, h.x, h.y, h.w, h.h, x - r + dx, yr - (ry >> 1), 2 * r + 1, ry + 1);
     }
   }
-  if (lote) LT.terminar();
   g.globalCompositeOperation = op;
   g.globalAlpha = alfa0;
 }

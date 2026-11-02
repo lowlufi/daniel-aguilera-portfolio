@@ -36,6 +36,8 @@ export function forzar2D(v: boolean): void {
 }
 
 let destino: CanvasRenderingContext2D | null = null;
+/** The box the batch drew into (canvas px): only it is cleared and copied, not the whole screen. */
+let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
 let ta = 1, td = 1, te = 0, tf = 0, alfaBase = 1;
 /** Sumando luz (`lighter`): la suma no depende del orden, así que juntarla da lo mismo. */
 let aditivo = false;
@@ -113,6 +115,8 @@ export function empezar(g: CanvasRenderingContext2D, suma = false): boolean {
   destino = g;
   nq = 0;
   tramoPag.length = tramoDesde.length = 0;
+  bx0 = by0 = Infinity;
+  bx1 = by1 = -Infinity;
   return true;
 }
 
@@ -127,6 +131,8 @@ function quad(p: number, x: number, y: number, w: number, h: number, u0: number,
     pintar();
     nq = 0;
     tramoPag.length = tramoDesde.length = 0;
+    bx0 = by0 = Infinity;
+    bx1 = by1 = -Infinity;
     destino = g;
   }
   if (tramoPag.length === 0 || tramoPag[tramoPag.length - 1] !== p) {
@@ -134,6 +140,10 @@ function quad(p: number, x: number, y: number, w: number, h: number, u0: number,
     tramoDesde.push(nq);
   }
   const X0 = ta * x + te, Y0 = td * y + tf, X1 = ta * (x + w) + te, Y1 = td * (y + h) + tf;
+  if (X0 < bx0) bx0 = X0;
+  if (X1 > bx1) bx1 = X1;
+  if (Y0 < by0) by0 = Y0;
+  if (Y1 > by1) by1 = Y1;
   let o = nq * 6 * FLOTANTES;
   // Dos triángulos: (0,0) (1,0) (0,1) · (0,1) (1,0) (1,1)
   o = vertice(o, X0, Y0, u0, v0, r, gg, b, a);
@@ -218,7 +228,14 @@ function pintar() {
     lienzo.width = W;
     lienzo.height = H;
   }
+  // Only the box that was drawn into: clearing and copying the whole screen
+  // three times a frame cost more than the sprites themselves on a big canvas.
+  const x0 = Math.max(0, Math.floor(bx0)), y0 = Math.max(0, Math.floor(by0));
+  const x1 = Math.min(W, Math.ceil(bx1)), y1 = Math.min(H, Math.ceil(by1));
+  if (x1 <= x0 || y1 <= y0) return;
   gl.viewport(0, 0, W, H);
+  gl.enable(gl.SCISSOR_TEST);
+  gl.scissor(x0, H - y1, x1 - x0, y1 - y0);
   if (aditivo) gl.blendFunc(gl.ONE, gl.ONE);
   else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.uniform2f(uTam, W, H);
@@ -248,6 +265,6 @@ function pintar() {
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalAlpha = 1;
   g.globalCompositeOperation = aditivo ? 'lighter' : 'source-over';
-  g.drawImage(lienzo, 0, 0);
+  g.drawImage(lienzo, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
   g.restore();
 }
