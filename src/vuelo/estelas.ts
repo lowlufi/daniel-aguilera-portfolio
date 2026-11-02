@@ -2,6 +2,7 @@ import { tone } from '../game/dulce';
 import { altoVista, anchoVista } from './lienzo';
 import { hueco, poner, type Hueco } from './atlas';
 import * as LT from './lote';
+import { hyp } from './vec';
 
 /*
  * Estelas de misil en estilo «dulce»: pixel art pastel sin anti-aliasing.
@@ -575,7 +576,7 @@ export function dibujarEstela(
       if (p[o + PEDAD] > VIDA_FUEGO) break;
       fX[fn] = p[o + PX];
       fY[fn] = p[o + PY];
-      total += Math.hypot(fX[fn] - fX[fn - 1], fY[fn] - fY[fn - 1]);
+      total += hyp(fX[fn] - fX[fn - 1], fY[fn] - fY[fn - 1]);
       fn++;
     }
     if (total < largoMax) {
@@ -595,7 +596,7 @@ export function dibujarEstela(
       for (let j = 1; j < fn && rec < largoMax; j++) {
         const ax = fX[j - 1], ay = fY[j - 1];
         const dx = fX[j] - ax, dy = fY[j] - ay;
-        const d = Math.hypot(dx, dy);
+        const d = hyp(dx, dy);
         let s = 0;
         while (s < d && rec < largoMax) {
           const u = rec / largoMax;

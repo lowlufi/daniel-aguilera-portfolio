@@ -4,6 +4,7 @@ import { R, drawBomb, drawFlare, drawMissile } from './dibujo';
 import type { BombaNueva, BombaTipo } from './fisica-tipos';
 import { BOMBA_EXTRA, drawMisilExtra, esFormaExtra } from './armas-extra';
 import type { FormaNueva, LookMisil, Trazadora } from './hangar';
+import { hyp } from './vec';
 
 /*
  * Weapon visuals for the plane game: bomb loads, cluster bomblets, phosphorus
@@ -255,7 +256,7 @@ export function drawOrbe(g: Ctx, x: number, y: number, t: number): void {
 /** OVNI laser bolt: a short bright cyan streak along its velocity. */
 export function drawLaser(g: Ctx, x: number, y: number, vx: number, vy: number, t: number): void {
   const a0 = g.globalAlpha;
-  const v = Math.hypot(vx, vy) || 1;
+  const v = hyp(vx, vy) || 1;
   const dx = vx / v, dy = vy / v;
   const f = Math.floor(t * 30) % 2;
   for (let i = 0; i < 10; i++) {

@@ -4,6 +4,7 @@ import * as AB from './audio-batalla';
 import { R } from './dibujo';
 import { GRAVEDAD } from './fisica-armas';
 import type { Bomba, BombaNueva, BombaTipo } from './fisica-tipos';
+import { hyp } from './vec';
 
 /*
  * The second batch of bomb loads, in flight and on arrival:
@@ -508,7 +509,7 @@ export function crear(api: Api) {
     }
     for (const p of dardos) {
       if (!p.activo) continue;
-      const v = Math.hypot(p.vx, p.vy) || 1;
+      const v = hyp(p.vx, p.vy) || 1;
       const ux = p.vx / v, uy = -p.vy / v;
       const X = sx(p.x), Y = sy(p.y);
       for (let i = 0; i < 5; i++) R(g, Math.round(X - ux * i), Math.round(Y - uy * i), 1, 1, i === 0 ? P.white : i < 4 ? '#a8b0bc' : '#ffd23a');

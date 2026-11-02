@@ -34,6 +34,7 @@ import { dibujarPops } from './jugo';
 import * as ARS from './arsenal';
 import { dibujarTransicion, precalentarTransicion, type MapaId } from './transiciones';
 import { fijarVista } from './lienzo';
+import { hyp } from './vec';
 
 /*
  * The plane game: Dui, Lulu or Almendrita fly over a strip of hills while
@@ -196,9 +197,11 @@ const PREMIO_SUELTO = 1.8;
 const PREMIO_ATADO = 1.4;
 /** Most slots a reward balloon can raise each weapon to. */
 type Arma = Exclude<Premio, 'reparar' | 'especial' | 'vida' | 'nuclear'>;
-const CAP_MAX: Record<Arma, number> = { misil: 8, bomba: 6, bengala: 6 };
+const CAP_MAX: Record<Arma, number> = { misil: 3, bomba: 3, bengala: 3 };
 const PRIZE_NAME: Record<Arma, string> = { misil: 'misil', bomba: 'bomba', bengala: 'bengala' };
-const BOMB_RELOAD = 2.2;
+const BOMB_RELOAD = 3.2;
+/** How much faster than its catalogue value every gun heats up (hard mode). */
+const CALOR_METRALLA = 2.2;
 /** Special upgrades from a downed fighter's golden balloon. */
 type Mejora = 'doble' | 'escudo' | 'cohetes' | 'chorrillana' | 'bombas' | 'bengalas' | 'furia' | 'iman' | 'lluvia';
 const MEJORA: Record<Mejora, { nombre: string; t: number }> = {
@@ -242,7 +245,7 @@ const LOCK_CONO_MANTIENE = 0.8;
 const LOCK_ALCANCE = 1100;
 /** The trip to a new map: seconds of autopilot, with the nitro lit one second in. */
 const TRANS_T = 3.4;
-const FLARE_RELOAD = 4;
+const FLARE_RELOAD = 5;
 /** Highest altitude the plane can fly: a tall sky, taller than the screen. */
 const CEIL = 3000;
 /** Freezing near the ceiling: where the cold starts, how fast the ice grows and melts. */
@@ -1046,7 +1049,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     bombT: 0,
     flares: 3,
     /** Weapon slots (grow with reward balloons) and bombs in the bay. */
-    cap: { misil: 2, bomba: 2, bengala: 3 } as Record<Arma, number>,
+    cap: { misil: 1, bomba: 1, bengala: 1 } as Record<Arma, number>,
     bombAmmo: 2,
     bombReloadT: 0,
     /** Reward balloons: tied to enemies (by id) and floating free. */
@@ -1435,7 +1438,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     const id = s.spec.id;
     for (const m of new Set(Object.values(MOTOR))) if (m !== MOTOR[id]) S.motor(m, 0, 1);
     // The engine note rises with airspeed and throttle, like a real one.
-    const v = Math.hypot(p.vx, p.vy);
+    const v = hyp(p.vx, p.vy);
     S.motor(MOTOR[id], on ? (0.45 + 0.3 * p.gas) * AB.atenuacionMotor() : 0, 0.8 + (v / CRUISE[id]) * 0.25 + p.gas * 0.15, panOf(p.x));
     let d = Infinity;
     for (const c of s.cars) if (c.kind === 'tanque') d = Math.min(d, Math.abs(c.x - (s.camX + view.vw / 2)));
@@ -1460,7 +1463,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     let cercaMisil = 0;
     for (const th of threats) {
       if (!th.guiado) continue;
-      const d = Math.hypot(th.dx, th.dy) || 1;
+      const d = hyp(th.dx, th.dy) || 1;
       const cierra = -(th.dx * th.vx + th.dy * th.vy) / d;
       const tgo = cierra > 5 ? d / cierra : 99;
       cercaMisil = Math.max(cercaMisil, clamp(1 - tgo / 4, 0, 1), clamp(1 - d / 650, 0, 1));
@@ -1474,7 +1477,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     AB.alertaMisil(cercaMisil);
     // A harder alarm when several guided missiles, or a long-range one, are on the plane.
     let guided = 0;
-    for (const th of threats) if (th.guiado && Math.hypot(th.dx, th.dy) < 300) guided++;
+    for (const th of threats) if (th.guiado && hyp(th.dx, th.dy) < 300) guided++;
     AB.fijacionFuerte(clamp((guided - 1) / 3 + (threats.some((th) => th.tipo === 'cazador') ? 0.5 : 0), 0, 1));
     AB.viento(v, p.carga);
     // Diving: how steep (nose down) and how fast, per plane.
@@ -1517,7 +1520,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     AB.motorDanado(s.lost.includes('motor') ? Math.max(0.6, hurt) : hurt * 0.5, p.gas);
     AB.fuego(s.lost.includes('motor') ? 0.4 + hurt * 0.6 : hurt * 0.3);
     let close = 0;
-    for (const th of threats) close = Math.max(close, clamp(1 - Math.hypot(th.dx, th.dy) / 250, 0, 1));
+    for (const th of threats) close = Math.max(close, clamp(1 - hyp(th.dx, th.dy) / 250, 0, 1));
     AB.intensidad(clamp(close * 0.7 + (s.lost.length >= s.spec.parts.length - 1 ? 0.35 : 0) + (s.cars.some((c) => c.kind === 'margarita') ? 0.2 : 0), 0, 1));
   }
   const toS = (alt: number) => view.vh - A.DIRT - (alt - s.camY);
@@ -1775,7 +1778,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     let tx = p.x + 300, ty = 260;
     let best = Infinity;
     const consider = (x: number, y: number) => {
-      const d = Math.hypot(x - p.x, y - p.y);
+      const d = hyp(x - p.x, y - p.y);
       if (d < best) {
         best = d;
         tx = x;
@@ -1793,7 +1796,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     const dx = tx - p.x, dy = aimY - p.y;
     let mx = dx, my = dy;
     if (p.y - gnd < 60) my = Math.max(my, 120);
-    const n = Math.hypot(mx, my) || 1;
+    const n = hyp(mx, my) || 1;
     input.x = mx / n;
     input.y = my / n;
     input.gas = best > 250 ? 1 : 0.3;
@@ -1801,7 +1804,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     const off = Math.abs(((want - p.rumbo + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
     input.fire = off < 0.16 && best < 360 && s.ammo > 0;
     input.gun = off < 0.12 && best < 220;
-    const chased = s.shots.some((sh) => sh.enemy && sh.tgt === p && sh.m.t >= 0 && Math.hypot(sh.m.x - p.x, sh.m.y - p.y) < 110);
+    const chased = s.shots.some((sh) => sh.enemy && sh.tgt === p && sh.m.t >= 0 && hyp(sh.m.x - p.x, sh.m.y - p.y) < 110);
     input.flare = chased && s.flares > 0 && !s.flareWasDown;
     if (chased && s.flares === 0 && Math.random() < 0.02) startNitro();
   }
@@ -1979,7 +1982,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     const chico = !!F.fuego.efimero;
     FU.estallar(s.fuegos, m.x, m.y, m.vx, m.vy, F.fuego.estallido, F.fuego.paleta, chico ? 0.9 : 1.5 * Math.max(0.9, Math.cbrt(F.energia)));
     if (!chico) L.luz(s.luces, m.x, m.y, 12, F.fuego.paleta[0], 0.12);
-    if (!s.attract) AB.fuegoArtificial(m.tipo, Math.hypot(m.x - s.plane.x, m.y - s.plane.y), panOf(m.x), chico);
+    if (!s.attract) AB.fuegoArtificial(m.tipo, hyp(m.x - s.plane.x, m.y - s.plane.y), panOf(m.x), chico);
   }
 
   function blast(x: number, y: number, energy: number, from: 'jugador' | 'raton' | 'nadie' | 'caida', damage: number) {
@@ -2012,18 +2015,18 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     const ce = Math.cbrt(Math.max(0.1, energy));
     // The screen only shakes for powerful blasts close to the plane.
     if (energy >= 5 && s.mode === 'play') {
-      const cerca = 1 - Math.hypot(x - s.plane.x, y - s.plane.y) / 220;
+      const cerca = 1 - hyp(x - s.plane.x, y - s.plane.y) / 220;
       if (cerca > 0) s.shake = Math.max(s.shake, cerca * Math.min(8, 1.6 * ce));
     }
     L.luz(s.luces, x, y, Math.min(48, 14 + 10 * ce), '#ffd27a', 0.25 + 0.08 * ce);
     L.luz(s.luces, x, y, 8 * ce, '#ffffff', 0.05);
-    if (!s.attract) AB.explosion(energy, Math.hypot(x - s.plane.x, y - s.plane.y), panOf(x));
+    if (!s.attract) AB.explosion(energy, hyp(x - s.plane.x, y - s.plane.y), panOf(x));
     // Missiles caught in a blast go off too: chain reactions.
     for (const sh of s.shots) {
       if (!sh.enemy || sh.m.t < 0) continue;
       const m = sh.m;
       // The player's blasts always finish an enemy missile; the others may only shake a heavy one.
-      if (Math.hypot(m.x - x, m.y - y) < ex.radio * 1.6 + MS.MISILES[m.tipo].radioChoque && MS.golpear(m, from === 'jugador' ? 9 : 1)) {
+      if (hyp(m.x - x, m.y - y) < ex.radio * 1.6 + MS.MISILES[m.tipo].radioChoque && MS.golpear(m, from === 'jugador' ? 9 : 1)) {
         m.t = -1;
         const e = MS.MISILES[m.tipo].energia * 0.6;
         later(() => blast(m.x, m.y, e, 'nadie', 0), 50);
@@ -2037,7 +2040,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     for (const u of s.gigantes) if (u.viva) giantHit(u, G.explotar(u, x, y, energy, hiereRatones ? damage : 0), x, y);
     if (hiereRatones) {
       // Not while still popping out: the plane's own blast mustn't catch its pilot.
-      for (const e of s.eyectados) if (!e.jefa && e.t > 0.5 && Math.hypot(e.x - x, e.y + 8 - y) < ex.radio * 1.2) golpearEyectado(e);
+      for (const e of s.eyectados) if (!e.jefa && e.t > 0.5 && hyp(e.x - x, e.y + 8 - y) < ex.radio * 1.2) golpearEyectado(e);
     }
     if (hiereRatones && s.jefe && JF.tocado(s.jefe, x, y, ex.radio)) {
       const h = JF.golpear(s.jefe, x, y, damage * BOSS_MUL[s.spec.id]);
@@ -2052,12 +2055,12 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     if (hiereRatones) {
       for (const f of s.fighters) {
         if (f.jefa && from === 'caida') continue;
-        const dmg = damage * ex.dano(Math.max(0, Math.hypot(f.a.x - x, f.a.y - y) - CZ.RADIO));
+        const dmg = damage * ex.dano(Math.max(0, hyp(f.a.x - x, f.a.y - y) - CZ.RADIO));
         if (dmg >= 0.25) hurtFighter(f, dmg);
       }
       for (const a of s.aereos) {
         if (a.hp <= 0) continue;
-        const dmg = damage * ex.dano(Math.max(0, Math.hypot(a.x - x, a.y - y) - AE.radio(a)));
+        const dmg = damage * ex.dano(Math.max(0, hyp(a.x - x, a.y - y) - AE.radio(a)));
         if (dmg < 0.25) continue;
         a.hp -= dmg;
         s.airFlash.set(a.id, 0.12);
@@ -2065,7 +2068,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       }
     }
     for (const c of s.cars) {
-      const d = Math.hypot(c.mid.x - x, c.mid.y - y);
+      const d = hyp(c.mid.x - x, c.mid.y - y);
       const imp = ex.impulso(d);
       if (imp > 0.5) FA.empujeVehiculo(c, ((c.mid.x - x) / (d || 1)) * imp, ((c.mid.y - y) / (d || 1)) * imp + imp * 0.5);
       if (hiereRatones) {
@@ -2077,14 +2080,14 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           const look = A.VEH_LOOK[c.kind];
           const hx = Math.max(0, Math.abs(x - c.x) - look.w / 2);
           const hy = y < c.y ? c.y - y : Math.max(0, y - (c.y + look.h));
-          dmg = damage * ex.dano(Math.hypot(hx, hy)) * (c.kind === 'portaaviones' && s.golpeBomba ? 2.2 : 1);
+          dmg = damage * ex.dano(hyp(hx, hy)) * (c.kind === 'portaaviones' && s.golpeBomba ? 2.2 : 1);
         }
         if (dmg >= 0.25) hurtCar(c, dmg, x, y);
       }
     }
     if (s.mode === 'play' && !s.dead) {
       const p = s.plane;
-      const d = Math.hypot(p.x - x, p.y - y);
+      const d = hyp(p.x - x, p.y - y);
       const imp = ex.impulso(d);
       if (imp > 0.5) FV.empujar(p, s.spec.id, ((p.x - x) / (d || 1)) * imp, ((p.y - y) / (d || 1)) * imp);
       if ((from === 'raton' || from === 'caida') && ex.dano(Math.max(0, d - s.spec.hit)) * damage >= 0.3) {
@@ -2108,7 +2111,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     s.inv = Math.max(s.inv, 0.35);
     let esquivados = 0;
     for (const sh of s.shots) {
-      if (sh.enemy && sh.tgt === p && sh.m.guiado && Math.hypot(sh.m.x - p.x, sh.m.y - p.y) < 160 && Math.random() < 0.5) {
+      if (sh.enemy && sh.tgt === p && sh.m.guiado && hyp(sh.m.x - p.x, sh.m.y - p.y) < 160 && Math.random() < 0.5) {
         sh.m.guiado = false;
         esquivados++;
       }
@@ -2498,7 +2501,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     // Her speciality: boomerang missiles. Dodge one and it loops back for
     // another go (twice), then burns out.
     c.mem.bumeran = (c.mem.bumeran ?? 3) - dt;
-    if (c.mem.bumeran <= 0 && Math.hypot(p.x - c.x, p.y - c.y) < 600) {
+    if (c.mem.bumeran <= 0 && hyp(p.x - c.x, p.y - c.y) < 600) {
       c.mem.bumeran = rand(5, 7.5);
       for (const m of MS.lanzar('buscador', c.x + 30, c.y + 26, p, Math.max(3, s.wave), Math.random)) {
         s.shots.push({ m, enemy: true, tgt: p, trail: 0, vueltas: 2 });
@@ -2512,18 +2515,18 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       let fired = false;
       for (const [tx, ty] of A.PORTAAVIONES_TORRETAS) {
         const ox = c.x + tx, oy = c.y + ty;
-        const d = Math.hypot(p.x - ox, p.y - oy);
+        const d = hyp(p.x - ox, p.y - oy);
         if (d > 420) continue;
         const v = 300;
         const lead = d / v;
         const ax = p.x + p.vx * lead - ox, ay = p.y + p.vy * lead - oy;
-        const n = Math.hypot(ax, ay) || 1;
+        const n = hyp(ax, ay) || 1;
         for (let k = 0; k < 3; k++) {
           s.proy.push(AE.nuevoProyectil({ x: ox, y: oy, vx: (ax / n) * v + rand(-18, 18), vy: (ay / n) * v + rand(-18, 18), tipo: 'balin', trazador: true }));
         }
         fired = true;
       }
-      if (fired && !s.attract) AB.metrallaEnemiga(panOf(c.x), Math.hypot(c.x - p.x, c.y - p.y), 3);
+      if (fired && !s.attract) AB.metrallaEnemiga(panOf(c.x), hyp(c.x - p.x, c.y - p.y), 3);
     }
   }
 
@@ -2636,7 +2639,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       let best = Infinity;
       for (const q of left) {
         const [ax, ay] = anchors[q] ?? [0, 0];
-        const d = Math.hypot(ax - lx, ay - ly);
+        const d = hyp(ax - lx, ay - ly);
         if (d < best) {
           best = d;
           part = q;
@@ -2932,7 +2935,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         fx('misil', sfx.enemyLaunch, { vol: 0.4, rate: 0.85 }, d.x);
       } else if (d.clase === 'proyectil') s.proy.push(AE.nuevoProyectil(d));
       else s.shells.push({ x: d.x, y: d.y, vx: d.vx, vy: d.vy, t: 0, fuse: d.fuse });
-      if (d.clase !== 'misil' && !s.attract) AB.disparoRaton(d.clase, d.clase === 'proyectil' ? d.tipo : '', panOf(d.x), Math.hypot(d.x - p.x, d.y - p.y));
+      if (d.clase !== 'misil' && !s.attract) AB.disparoRaton(d.clase, d.clase === 'proyectil' ? d.tipo : '', panOf(d.x), hyp(d.x - p.x, d.y - p.y));
     }
   }
   function giantEvents(list: G.Evento[] | undefined) {
@@ -2979,7 +2982,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   /** Gore mode: a mouse's cry (GR.L_*) at (x, y), quieter when far. */
   function lamentoEn(tipo: number, x: number, y: number) {
     if (!s.gore || s.attract) return;
-    AB.lamento(tipo, Math.hypot(x - s.plane.x, y - s.plane.y), panOf(x));
+    AB.lamento(tipo, hyp(x - s.plane.x, y - s.plane.y), panOf(x));
   }
   function gritoGore(tipo: number, x: number, y: number) {
     lamentoEn(tipo, x, y);
@@ -3064,7 +3067,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       u.quitar = true;
       return;
     }
-    const d = Math.hypot(dx, dy) || 1;
+    const d = hyp(dx, dy) || 1;
     GR.despedazar(s.sangre, cx, cy, (dx / d) * 90, 40 + Math.max(0, dy / d) * 60, GR.SOLDADO, goreK);
     GR.arteria(s.sangre, cx, cy, (dx / d) * 40, 70, dir, 4);
     if (cy - gy < 24 && !sobreMar(cx)) {
@@ -3217,7 +3220,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     const consider = (key: object, f: Fijable) => {
       const q = f.pos();
       const dx = q.x - p.x, dy = q.y - p.y;
-      const d = Math.hypot(dx, dy);
+      const d = hyp(dx, dy);
       if (d < 40 || d > LOCK_ALCANCE) return;
       const a = Math.abs(((Math.atan2(dy, dx) - p.rumbo + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
       if (key === s.lockKey && a < LOCK_CONO_MANTIENE) {
@@ -3277,7 +3280,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     }
     const doble = s.boost === 'doble';
     s.gunT = doble ? gk.cad * 0.8 : gk.cad;
-    if (!doble) s.heat += gk.calor;
+    // The gun overheats fast: short bursts, not a hose.
+    if (!doble) s.heat += gk.calor * CALOR_METRALLA;
     if (s.heat >= 1) {
       s.hot = true;
       pop(p.x, p.y + 16, '¡Metralla caliente!', P.r3);
@@ -3324,7 +3328,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   function atraer(o: { x: number; y: number }, dt: number) {
     const p = s.plane;
     const dx = p.x - o.x, dy = p.y - o.y;
-    const d = Math.hypot(dx, dy);
+    const d = hyp(dx, dy);
     if (d > 320 || d < 1) return;
     const v = Math.min(d, 160 * dt);
     o.x += (dx / d) * v;
@@ -3413,7 +3417,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     p.rumbo += clamp(d, -2.6 * dt, 2.6 * dt);
     p.alabeo += (1 - p.alabeo) * Math.min(1, dt * 4);
     p.omega = 0;
-    const sp = Math.max(170, Math.min(Math.hypot(p.vx, p.vy) + (s.nitroT > 0 ? 260 : 60) * dt, s.nitroT > 0 ? 420 : 260));
+    const sp = Math.max(170, Math.min(hyp(p.vx, p.vy) + (s.nitroT > 0 ? 260 : 60) * dt, s.nitroT > 0 ? 420 : 260));
     p.vx = Math.cos(p.rumbo) * sp;
     p.vy = Math.sin(p.rumbo) * sp;
     p.x = clamp(p.x + p.vx * dt, 20, LEVEL - 20);
@@ -3432,7 +3436,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     let amenaza: Shot | null = null;
     for (const sh of s.shots) {
       if (sh.enemy || sh.m.t < 0 || !sh.lock || !sh.lock.vivo() || sh.lock.pos() !== q) continue;
-      const d = Math.hypot(sh.m.x - q.x, sh.m.y - q.y);
+      const d = hyp(sh.m.x - q.x, sh.m.y - q.y);
       if (d < 210) amenaza = sh;
     }
     if (!amenaza) return;
@@ -3455,7 +3459,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     if (engano) pop(q.x, q.y + 14, '¡Bengalas! Misil engañado', '#ffb070');
     radio('Ratón en apuros', RADIO.bengalas, true);
     if (!s.attract) fx('bengalas', sfx.flare, { vol: 0.35, rate: 0.9 }, q.x);
-    if (!s.attract) AB.bengalaEnemiga(panOf(q.x), Math.hypot(q.x - s.plane.x, q.y - s.plane.y));
+    if (!s.attract) AB.bengalaEnemiga(panOf(q.x), hyp(q.x - s.plane.x, q.y - s.plane.y));
   }
 
   /** A bomb reaching its target, by load. */
@@ -3500,24 +3504,24 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     } else if (b.tipo === 'crio') {
       // Barely a pop: it's the cold that does the work.
       blast(x, y, 1.5, 'jugador', 0.1);
-      for (const c of s.cars) if (Math.hypot(c.mid.x - x, c.mid.y - y) < 95 && !isBoss(c.kind)) c.mem.hielo = 5;
-      for (const c of s.cars) if (isBoss(c.kind) && Math.hypot(c.mid.x - x, c.mid.y - y) < 120) c.mem.hielo = 1.5;
+      for (const c of s.cars) if (hyp(c.mid.x - x, c.mid.y - y) < 95 && !isBoss(c.kind)) c.mem.hielo = 5;
+      for (const c of s.cars) if (isBoss(c.kind) && hyp(c.mid.x - x, c.mid.y - y) < 120) c.mem.hielo = 1.5;
       s.zonas.push({ tipo: 'hielo', x, y: ground(x), r: 80, t: 0, vida: 5, tick: 0 });
       if (!s.attract) AB.bombaImpacto('crio', pan);
     } else if (b.tipo === 'emp') {
       blast(x, y, 3, 'jugador', 0.6);
       const R2 = 200;
-      for (const c of s.cars) if (Math.hypot(c.mid.x - x, c.mid.y - y) < R2) {
+      for (const c of s.cars) if (hyp(c.mid.x - x, c.mid.y - y) < R2) {
         c.mem.emp = 6;
         c.fireT = Math.max(c.fireT, 6);
       }
-      for (const f of s.fighters) if (Math.hypot(f.a.x - x, f.a.y - y) < R2) {
+      for (const f of s.fighters) if (hyp(f.a.x - x, f.a.y - y) < R2) {
         f.gunCd = Math.max(f.gunCd, 4);
         f.misilCd = Math.max(f.misilCd, 6);
       }
       let n = 0;
       for (const sh of s.shots) {
-        if (!sh.enemy || sh.m.t < 0 || Math.hypot(sh.m.x - x, sh.m.y - y) > R2 * 1.4) continue;
+        if (!sh.enemy || sh.m.t < 0 || hyp(sh.m.x - x, sh.m.y - y) > R2 * 1.4) continue;
         sh.m.guiado = false;
         sh.m.combustible = 0;
         sh.tgt = null;
@@ -3568,7 +3572,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       z.tick = 0.25;
       const k = 1 - z.t / z.vida;
       const dmg = (z.tipo === 'fuego' ? 0.16 : 0.1) * (0.5 + 0.5 * k) * danoMul();
-      const dentro = (x: number, y: number, m = 0) => (z.tipo === 'fuego' ? Math.abs(x - z.x) < z.r + m && y - z.y < 26 : Math.hypot(x - z.x, (y - z.y) * 1.4) < z.r + m);
+      const dentro = (x: number, y: number, m = 0) => (z.tipo === 'fuego' ? Math.abs(x - z.x) < z.r + m && y - z.y < 26 : hyp(x - z.x, (y - z.y) * 1.4) < z.r + m);
       for (const c of s.cars) if (dentro(c.mid.x, c.mid.y, 6)) hurtCar(c, dmg);
       for (const u of s.gigantes) {
         if (!u.viva) continue;
@@ -3625,7 +3629,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       }
       for (const a of s.aereos) {
         if (hit || a.hp <= 0) continue;
-        if (Math.hypot(a.x - b.x, a.y - b.y) < AE.radio(a) + 2) {
+        if (hyp(a.x - b.x, a.y - b.y) < AE.radio(a) + 2) {
           hit = true;
           a.hp -= 0.18 * bd;
           s.airFlash.set(a.id, 0.08);
@@ -3666,7 +3670,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       }
       for (const o of s.shots) {
         if (hit || !o.enemy || o.m.t < 0) continue;
-        if (Math.hypot(o.m.x - b.x, o.m.y - b.y) < 4 + MS.MISILES[o.m.tipo].radioChoque) {
+        if (hyp(o.m.x - b.x, o.m.y - b.y) < 4 + MS.MISILES[o.m.tipo].radioChoque) {
           hit = true;
           if (MS.golpear(o.m, 1)) {
             o.m.t = -1;
@@ -3752,7 +3756,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           par.y -= cs * 4 * lado * fila;
           if (salva > 2) {
             // A pod's rockets spread a little and leave a few ms apart.
-            const sp = Math.hypot(par.vx, par.vy);
+            const sp = hyp(par.vx, par.vy);
             par.rumbo += lado * fila * 0.035;
             par.vx = Math.cos(par.rumbo) * sp;
             par.vy = Math.sin(par.rumbo) * sp;
@@ -3766,7 +3770,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         for (const da of [-0.14, 0.14]) {
           const extra = FA.misilJugador(p, s.wave);
           extra.combustible = km.opts.quemado;
-          const sp = Math.hypot(extra.vx, extra.vy);
+          const sp = hyp(extra.vx, extra.vy);
           extra.rumbo += da;
           extra.vx = Math.cos(extra.rumbo) * sp;
           extra.vy = Math.sin(extra.rumbo) * sp;
@@ -3994,7 +3998,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       for (const m of unaSalva(salva)) s.shots.push({ m, enemy: true, tgt: p, trail: 0 });
       FA.retroceso(c, Math.PI / 2, c.kind === 'jeep' ? 4 : 7);
       fx('misil', sfx.enemyLaunch, { vol: 0.45, rate: tipo === 'dardo' ? 1.2 : tipo === 'pesado' ? 0.65 : 0.8 }, ox);
-      if (!s.attract) AB.lanzaVehiculo(c.kind, panOf(ox), Math.hypot(ox - p.x, oy - p.y));
+      if (!s.attract) AB.lanzaVehiculo(c.kind, panOf(ox), hyp(ox - p.x, oy - p.y));
     } else {
       // Flak: a time-fused shell that bursts where the plane will be.
       const sol = FA.solucionTiro({ x: ox, y: oy }, FA.VEL_OBUS, p, true, FA.ARRASTRE_OBUS);
@@ -4003,7 +4007,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       FA.retroceso(c, Math.atan2(sol.vy, sol.vx), 5);
       puff(ox, oy, 3, false, 0.5);
       fx('antiaereo', sfx.dig, { vol: 0.55, rate: rand(0.9, 1.1) }, ox);
-      if (!s.attract) AB.canonVehiculo(c.kind, panOf(ox), Math.hypot(ox - p.x, oy - p.y));
+      if (!s.attract) AB.canonVehiculo(c.kind, panOf(ox), hyp(ox - p.x, oy - p.y));
     }
   }
 
@@ -4056,7 +4060,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     // changes, so it doesn't pump.
     autoZoomT = Math.max(0, autoZoomT - dt);
     if (view.autoOn && s.mode === 'play' && !s.attract && !s.dead && autoZoomT <= 0) {
-      const vRel = Math.hypot(p.vx, p.vy) / FV.PARAMS[s.spec.id].velMax;
+      const vRel = hyp(p.vx, p.vy) / FV.PARAMS[s.spec.id].velMax;
       const quiere = s.despegue ? 0 : s.nitroT > 0 || vRel > 0.78 ? 1 : vRel < 0.55 ? 0 : view.auto;
       if (quiere !== view.auto) {
         view.auto = quiere;
@@ -4068,7 +4072,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     if (raton && !turn && s.mode === 'play' && !s.dead && !s.attract) {
       const vx = raton.x / view.s - (p.x - s.camX);
       const vy = toS(p.y) - raton.y / view.s;
-      const d = Math.hypot(vx, vy);
+      const d = hyp(vx, vy);
       if (d > 6) {
         touch.x = vx / d;
         touch.y = vy / d;
@@ -4218,7 +4222,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       // Braking (Q) cuts the nitro; braking hard at speed spools the engine down, glowing as it cools.
       const frena = input.gas < 0 && !s.despegue;
       if (frena && !s.frenoAntes) {
-        const rapido = Math.hypot(p.vx, p.vy) > FV.PARAMS[s.spec.id].velMax * 0.7;
+        const rapido = hyp(p.vx, p.vy) > FV.PARAMS[s.spec.id].velMax * 0.7;
         if (s.nitroT > 0) apagarNitro();
         else if (rapido) s.enfriaT = ENFRIA_T;
       }
@@ -4269,7 +4273,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       // Auto-brake after the nitro: bleed the extra speed (airbrakes out, engine glowing as it cools).
       if (s.frenoAutoT > 0) {
         s.frenoAutoT = Math.max(0, s.frenoAutoT - dt);
-        const v = Math.hypot(p.vx, p.vy);
+        const v = hyp(p.vx, p.vy);
         const crucero = FV.PARAMS[s.spec.id].velCrucero * 1.1;
         if (v > crucero && !quiereNitro) {
           const dv = Math.min(v - crucero, NITRO_ACC * 0.9 * dt);
@@ -4294,7 +4298,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         if (Math.random() < dt * 40) puff(p.x - Math.cos(p.rumbo) * 12, p.y - Math.sin(p.rumbo) * 12, rand(1, 2.5), false, 0.6, -p.vx * 0.2, -p.vy * 0.2);
       }
       // Stuck on the ground (too slow, too broken to take off): it's a crash.
-      if (s.mode === 'play' && !s.despegue && p.y - ground(p.x) < 14 && Math.hypot(p.vx, p.vy) < 30) {
+      if (s.mode === 'play' && !s.despegue && p.y - ground(p.x) < 14 && hyp(p.vx, p.vy) < 30) {
         s.stuckT += dt;
         if (s.stuckT > 2.5) {
           s.stuckT = 0;
@@ -4304,7 +4308,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       s.stallT = p.perdida ? 1.4 : Math.max(0, s.stallT - dt);
       // Wingtip vapor when flying fast or pulling hard: white streaks behind the plane.
       s.vaporT -= dt;
-      const speed = Math.hypot(p.vx, p.vy);
+      const speed = hyp(p.vx, p.vy);
       if (s.vaporT <= 0 && (speed > FV.PARAMS[s.spec.id].velMax * 0.8 || p.carga > 3.5) && p.y > ground(p.x) + 20) {
         s.vaporT = 0.035;
         const bx = -Math.cos(p.rumbo) * 7, by = -Math.sin(p.rumbo) * 7;
@@ -4752,7 +4756,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       if (s.mode === 'play' && !s.dead) {
         for (const d of r.disparos ?? []) s.proy.push(AE.nuevoProyectil(d));
         const d0 = r.disparos?.[0];
-        if (d0 && !s.attract) AB.disparoAereo(a.tipo, d0.tipo, panOf(a.x), Math.hypot(a.x - p.x, a.y - p.y));
+        if (d0 && !s.attract) AB.disparoAereo(a.tipo, d0.tipo, panOf(a.x), hyp(a.x - p.x, a.y - p.y));
         // UFO laser and tractor beam.
         if (r.laser) hurtPlane(1, r.laser.x, r.laser.y);
         if (r.tractor) {
@@ -4781,10 +4785,10 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       const r = CZ.paso(f, p, flyingNow(), dt, ground, CEIL, s.wave, s.fighters, misJ);
       for (const d of r.disparos) s.proy.push(AE.nuevoProyectil({ ...d, tipo: 'balin', trazador: true }));
       if (r.disparos.length) {
-        if (!s.attract) AB.metrallaCaza(!!FV.PARAMS[f.modelo]?.helice, panOf(f.a.x), Math.hypot(f.a.x - p.x, f.a.y - p.y));
+        if (!s.attract) AB.metrallaCaza(!!FV.PARAMS[f.modelo]?.helice, panOf(f.a.x), hyp(f.a.x - p.x, f.a.y - p.y));
         L.luz(s.luces, f.a.x + Math.cos(f.a.rumbo) * 10, f.a.y + Math.sin(f.a.rumbo) * 10, 8, '#ff9ad0', 0.05);
       }
-      if (!s.attract && flyingNow()) AB.pasadaCaza(f.a.x - p.x, f.a.y - p.y, Math.hypot(f.a.vx - p.vx, f.a.vy - p.vy), f.id, !!FV.PARAMS[f.modelo]?.helice);
+      if (!s.attract && flyingNow()) AB.pasadaCaza(f.a.x - p.x, f.a.y - p.y, hyp(f.a.vx - p.vx, f.a.vy - p.vy), f.id, !!FV.PARAMS[f.modelo]?.helice);
       if (r.misil) {
         radio(`Ratón ${1 + (f.id % 4)}`, RADIO.fox);
         for (const mm of MS.lanzar('buscador', f.a.x, f.a.y, p, s.wave, Math.random)) s.shots.push({ m: mm, enemy: true, tgt: p, trail: 0, dueno: f });
@@ -4813,7 +4817,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     for (const [k, v] of s.bengalaCd) if (v - dt <= 0) s.bengalaCd.delete(k); else s.bengalaCd.set(k, v - dt);
     for (const q of s.proy) {
       const st = AE.pasoProyectil(q, dt, ground, wind);
-      if (s.mode === 'play' && !s.dead && Math.hypot(q.x - p.x, q.y - p.y) < s.spec.hit + AE.RADIO_PROYECTIL[q.tipo]) {
+      if (s.mode === 'play' && !s.dead && hyp(q.x - p.x, q.y - p.y) < s.spec.hit + AE.RADIO_PROYECTIL[q.tipo]) {
         q.t = -1;
         if (q.tipo === 'balin') {
           s.lastHit = 'bala';
@@ -4866,8 +4870,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           s.cars.some((c) => Math.abs(em.x - c.x) < A.VEH_LOOK[c.kind].w / 2 + 2 && em.y > c.y - 2 && em.y < c.y + A.VEH_LOOK[c.kind].h) ||
           s.gigantes.some((u) => { if (!u.viva) return false; const b = G.caja(u); return em.x > b.x0 && em.x < b.x1 && em.y > b.y0 && em.y < b.y1; }) ||
           s.fighters.some((f) => CZ.tocado(f, em.x, em.y, 2)) ||
-          s.aereos.some((a) => a.hp > 0 && Math.hypot(a.x - em.x, a.y - em.y) < AE.radio(a) + 2) ||
-          (flying && Math.hypot(em.x - p.x, em.y - p.y) < s.spec.hit + 3);
+          s.aereos.some((a) => a.hp > 0 && hyp(a.x - em.x, a.y - em.y) < AE.radio(a) + 2) ||
+          (flying && hyp(em.x - p.x, em.y - p.y) < s.spec.hit + 3);
         if (toca) {
           em.t = -1;
           s.caidaXY = [em.x, em.y];
@@ -4900,7 +4904,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           if (!sh.avisado) {
             sh.avisado = true;
             if (flying && sh.tgt === p) pop(em.x, em.y + 12, '¡Mecha!', '#ffd60a');
-            if (!s.attract) AB.fuegoArtificial('chispa', Math.hypot(em.x - p.x, em.y - p.y), panOf(em.x), true);
+            if (!s.attract) AB.fuegoArtificial('chispa', hyp(em.x - p.x, em.y - p.y), panOf(em.x), true);
           }
         } else if (em.tipo === 'fugaz' && em.cuenta === 1 && !sh.avisado) {
           sh.avisado = true;
@@ -4918,7 +4922,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           if (sh.mira <= 0) {
             sh.mira = 0.3;
             for (const fl of s.flareBodies) {
-              if (fl.t > 2.2 || Math.hypot(fl.x - em.x, fl.y - em.y) > 260) continue;
+              if (fl.t > 2.2 || hyp(fl.x - em.x, fl.y - em.y) > 260) continue;
               if (MS.engana(em, fl, p)) {
                 sh.tgt = fl;
                 pop(em.x, em.y + 10, '¡Misil engañado!', P.gold);
@@ -4931,7 +4935,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         // Its own launcher is never hit, and nothing is in the first second of flight.
         if (em.t > 1 && r.estado === 'vuela') {
           const rc = MS.MISILES[em.tipo].radioChoque;
-          const toca = s.fighters.some((f) => f !== sh.dueno && f.hp > 0 && CZ.tocado(f, em.x, em.y, rc)) || s.aereos.some((a) => a.hp > 0 && Math.hypot(a.x - em.x, a.y - em.y) < AE.radio(a) + rc);
+          const toca = s.fighters.some((f) => f !== sh.dueno && f.hp > 0 && CZ.tocado(f, em.x, em.y, rc)) || s.aereos.some((a) => a.hp > 0 && hyp(a.x - em.x, a.y - em.y) < AE.radio(a) + rc);
           if (toca) {
             em.t = -1;
             blast(em.x, em.y, Math.max(3, F.energia), 'caida', Math.max(2, F.danio * 2));
@@ -4942,12 +4946,12 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         // Outrunning: fast and not flying into it, the missile bleeds energy (it
         // can't keep pulling lead) and falls behind — but it keeps chasing to the end.
         if (flying && sh.tgt === p && em.t > 0.6 && !sh.perdido) {
-          const pv = Math.hypot(p.vx, p.vy);
+          const pv = hyp(p.vx, p.vy);
           const lx = p.x - em.x, ly = p.y - em.y;
-          const ld = Math.hypot(lx, ly) || 1;
+          const ld = hyp(lx, ly) || 1;
           const away = pv > 1 ? (p.vx * lx + p.vy * ly) / (pv * ld) : 0;
           if (away > -0.2 && pv > FV.PARAMS[s.spec.id].velMax * 0.7) {
-            const ms = Math.hypot(em.vx, em.vy);
+            const ms = hyp(em.vx, em.vy);
             const cap = pv * (away > 0.5 ? 0.8 : 0.95);
             if (ms > cap) {
               const k = Math.max(cap / ms, 1 - dt * 1.5);
@@ -4971,7 +4975,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           em.t = -1;
           blast(em.x, em.y, 1.2, 'nadie', 0);
           s.shake = Math.max(s.shake, 2);
-          if (flying && Math.hypot(p.x - em.x, p.y - em.y) < MS.RADIO_TRUENO + s.spec.hit) {
+          if (flying && hyp(p.x - em.x, p.y - em.y) < MS.RADIO_TRUENO + s.spec.hit) {
             s.lastHit = 'misil';
             hurtPlane(F.danio, em.x, em.y);
           }
@@ -4994,7 +4998,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           sh.pasada = true;
         }
         if (sh.vueltas && sh.tgt === p && flying) {
-          const dd = Math.hypot(em.x - p.x, em.y - p.y);
+          const dd = hyp(em.x - p.x, em.y - p.y);
           // Only a real miss counts: it went past and is now well away and leaving.
           const lejos = sh.pasada && dd > 120 && (em.vx * (p.x - em.x) + em.vy * (p.y - em.y)) < 0;
           if (!sh.girando && lejos) sh.girando = 1.5;
@@ -5043,14 +5047,14 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           blast(em.x, em.y, F.energia, 'raton', F.danio);
           continue;
         }
-        const dNow = Math.hypot(em.x - p.x, em.y - p.y);
+        const dNow = hyp(em.x - p.x, em.y - p.y);
         // Warn by time to impact, early enough to react (≈2.8 s; the flare key blinks and the alarm sounds).
         const closing = dNow > 1 ? -((em.x - p.x) * (em.vx - p.vx) + (em.y - p.y) * (em.vy - p.vy)) / dNow : 0;
         if (flying && sh.tgt === p && em.guiado && (dNow < 200 || (closing > 0 && dNow / closing < 2.8))) warn = true;
         // A near miss: the whoosh of it going past.
         if (flying && !sh.pasada && dNow < MS.radioImpacto(em, s.spec.hit) * 3) {
           sh.pasada = true;
-          AB.pasada(em.x - p.x, em.y - p.y, Math.hypot(em.vx - p.vx, em.vy - p.vy));
+          AB.pasada(em.x - p.x, em.y - p.y, hyp(em.vx - p.vx, em.vy - p.vy));
         }
         // A really close shave that didn't hit: a little reward for nerve.
         if (flying && dNow < s.spec.hit + 14) sh.cerca = true;
@@ -5125,7 +5129,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         // …hit flying mice…
         if (m.t >= 0) {
           for (const a of s.aereos) {
-            if (a.hp > 0 && Math.hypot(m.x - a.x, m.y - a.y) < AE.radio(a) + 3) {
+            if (a.hp > 0 && hyp(m.x - a.x, m.y - a.y) < AE.radio(a) + 3) {
               m.t = -1;
               blast(m.x, m.y, kit.energia, 'jugador', kit.dano);
               break;
@@ -5136,7 +5140,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         if (m.t >= 0) {
           for (const o of s.shots) {
             if (!o.enemy || o.m.t < 0) continue;
-            if (Math.hypot(o.m.x - m.x, o.m.y - m.y) < 14 + MS.MISILES[o.m.tipo].radioChoque) {
+            if (hyp(o.m.x - m.x, o.m.y - m.y) < 14 + MS.MISILES[o.m.tipo].radioChoque) {
               m.t = -1;
               blast(m.x, m.y, kit.energia, 'jugador', kit.dano);
               pop(m.x, m.y + 10, '¡Derribado!', P.gold);
@@ -5221,10 +5225,10 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       }
       if (s.jefe && JF.tocado(s.jefe, b.x, b.y, 2)) hit = true;
       // Anything flying it runs into sets it off in mid-air.
-      if (!hit && s.aereos.some((q) => q.hp > 0 && Math.hypot(q.x - b.x, q.y - b.y) < AE.radio(q) + 3)) hit = true;
+      if (!hit && s.aereos.some((q) => q.hp > 0 && hyp(q.x - b.x, q.y - b.y) < AE.radio(q) + 3)) hit = true;
       if (!hit && s.fighters.some((f) => f.hp > 0 && CZ.tocado(f, b.x, b.y, 3))) hit = true;
       // Bombs also catch enemy missiles on their way down.
-      for (const o of s.shots) if (o.enemy && o.m.t >= 0 && Math.hypot(o.m.x - b.x, o.m.y - b.y) < 12 + MS.MISILES[o.m.tipo].radioChoque) hit = true;
+      for (const o of s.shots) if (o.enemy && o.m.t >= 0 && hyp(o.m.x - b.x, o.m.y - b.y) < 12 + MS.MISILES[o.m.tipo].radioChoque) hit = true;
       for (const u of s.gigantes) {
         if (!u.viva) continue;
         const bx = G.caja(u);
@@ -5319,7 +5323,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       FA.pasoBalistico(j, dt, FA.ARRASTRE_OBUS, wind);
       j.t += dt;
       j.spin += dt * 12;
-      const d = Math.hypot(j.x - p.x, j.y - p.y);
+      const d = hyp(j.x - p.x, j.y - p.y);
       if (s.mode === 'play' && !s.dead && d < s.spec.hit + 4) {
         j.fuse = -1;
         hurtPlane(1, j.x, j.y);
@@ -5374,7 +5378,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         if (!s.attract) sfx.pop();
       }
       // Easy to catch: a wide grab radius and, close by, they drift toward the plane.
-      const dq = Math.hypot(q.x - p.x, q.y + 12 * PREMIO_SUELTO - p.y);
+      const dq = hyp(q.x - p.x, q.y + 12 * PREMIO_SUELTO - p.y);
       if (s.mode === 'play' && !s.dead && q.t < 99 && dq < 110) {
         const k = Math.min(1, dt * 3);
         q.x += (p.x - q.x) * k * 0.6;
@@ -5396,9 +5400,9 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         c.y += c.vy * dt;
       } else if (FV.pasoParacaidas(c, dt, wind, ground)) {
         c.landed = 0.001;
-        if (!s.attract) AB.cajaAterriza(panOf(c.x), Math.hypot(c.x - p.x, c.y - p.y));
+        if (!s.attract) AB.cajaAterriza(panOf(c.x), hyp(c.x - p.x, c.y - p.y));
       }
-      if (s.mode === 'play' && !s.dead && Math.hypot(c.x - p.x, c.y - p.y) < s.spec.hit + 12) {
+      if (s.mode === 'play' && !s.dead && hyp(c.x - p.x, c.y - p.y) < s.spec.hit + 12) {
         c.landed = 99;
         VFX.premio(s.fx, c.x, c.y, VFX.BRILLO_CIELO, still || s.calma);
         sfx.star();
@@ -5919,7 +5923,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         AD.drawLaser(g, sx(b.x), sy(b.y), b.vx, -b.vy, s.t);
         continue;
       }
-      const v = Math.hypot(b.vx, b.vy) || 1;
+      const v = hyp(b.vx, b.vy) || 1;
       AD.drawTrazadora(g, sx(b.x), sy(b.y), b.vx / v, -b.vy / v, b.k, b.tr);
     }
     // Muzzle flash at the guns, sized by the weapon.
@@ -5958,7 +5962,10 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     for (const j of s.junk) A.drawJunk(g, j.kind, sx(j.x), sy(j.y), j.spin);
 
     // Blasts and shards, then the plane over them so it never gets lost.
-    for (const e of s.shards) A.R(g, sx(e.x), sy(e.y), 2, 2, e.c);
+    // Shards and the effects' hundreds of puffs, sparks and rings: one GPU batch too (lote.ts).
+    const loteFx = LT.empezar(g);
+    if (loteFx) for (const e of s.shards) LT.rect(Math.round(sx(e.x)), Math.round(sy(e.y)), 2, 2, e.c, 1);
+    else for (const e of s.shards) A.R(g, sx(e.x), sy(e.y), 2, 2, e.c);
     // One reused tuple: the effects read it at once, so no array per particle per frame.
     const tupFx: [number, number] = [0, 0];
     VFX.dibujar(g, s.fx, (x, y) => {
@@ -5966,6 +5973,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       tupFx[1] = sy(y);
       return tupFx;
     }, s.t);
+    if (loteFx) LT.terminar();
     FU.dibujarFuegos(g, s.fuegos, sx, sy, s.t, vw, vh);
     GR.dibujar(g, s.sangre, sx, sy, vw, vh);
     // By day the glows go here, under the plane; graded, they go on top (below).
@@ -6108,7 +6116,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     // Sense of speed with the nitro: a few soft air streaks at the edges of the frame, fading
     // out at the tail and kept clear of the plane so they never clutter the action.
     if (s.mode === 'play' && !s.dead && s.nitroT > 0 && !(still || s.calma)) {
-      const v = Math.hypot(p.vx, p.vy);
+      const v = hyp(p.vx, p.vy);
       const ux = p.vx / (v || 1), uy = -p.vy / (v || 1);
       const px = sx(p.x), py = sy(p.y);
       const libre = Math.min(vw, vh) * 0.32;
@@ -6120,7 +6128,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         const cx = ((seed * 7.3) % vw) - ux * off * 0.6;
         const cy = ((seed * 3.1) % vh) - uy * off * 0.6;
         const x0 = ((cx % vw) + vw) % vw, y0 = ((cy % vh) + vh) % vh;
-        if (Math.hypot(x0 - px, y0 - py) < libre) continue;
+        if (hyp(x0 - px, y0 - py) < libre) continue;
         // Head bright, tail dissolving in 2-px steps: reads as pixel art, not as a vector line.
         for (let j = 0; j < len; j += 2) {
           g.globalAlpha = fade * 0.35 * (1 - j / len);
@@ -6273,7 +6281,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       const mira = (x: number, y: number) => {
         hay = true;
         if (sx(x) >= 0 && sx(x) < vw && sy(y) >= 0 && sy(y) < vh) visto = true;
-        const d = Math.hypot(x - p.x, y - p.y);
+        const d = hyp(x - p.x, y - p.y);
         if (d < bd) {
           bd = d;
           bx = x;
@@ -6302,7 +6310,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         g.font = 'bold 7px "Fredoka", "Nunito", sans-serif';
         g.textAlign = right ? 'right' : 'left';
         g.fillStyle = '#fff8e7';
-        g.fillText(`${Math.round(Math.hypot(best.x - p.x, best.y - p.y) * 3.5)} m`, right ? ax - 11 : ax + 11, ay + 3);
+        g.fillText(`${Math.round(hyp(best.x - p.x, best.y - p.y) * 3.5)} m`, right ? ax - 11 : ax + 11, ay + 3);
         g.textAlign = 'center';
       }
     }
@@ -6471,7 +6479,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     const p = s.plane;
     const viento = FV.viento(s.t, p.x, p.y);
     const rvx = viento * 0.6 - p.vx, rvy = -360 - p.vy;
-    const rv = Math.hypot(rvx, rvy) || 1;
+    const rv = hyp(rvx, rvy) || 1;
     const ux = rvx / rv, uy = -rvy / rv;
     const largo = clamp(rv / 90, 2, 7);
     g.globalAlpha = (0.16 + 0.35 * s.relampago) * llueve;
@@ -6574,20 +6582,53 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
    */
   const escarcha: [number, number, number][] = [];
   for (let i = 0; i < 900; i++) escarcha.push([Math.random(), Math.random(), Math.random()]);
-  function dibujarEscarcha(vw: number, vh: number) {
-    const k = s.hielo;
+  /*
+   * The crystals are up to ~900 tiny rects, each with its own alpha: they're
+   * painted into a screen-sized layer only when the ice grows a visible step
+   * (1/48) or the screen changes, then laid with one drawImage.
+   */
+  let capaHielo: HTMLCanvasElement | null = null;
+  let claveHielo = '';
+  function cristales(q: CanvasRenderingContext2D, k: number, vw: number, vh: number) {
     const reach = 0.06 + k * 0.32;
     for (const [u, v, r] of escarcha) {
       const edge = Math.min(u, 1 - u, v, 1 - v);
       if (edge > reach * (0.55 + r * 0.45)) continue;
       const x = Math.round(u * vw), y = Math.round(v * vh);
-      g.globalAlpha = clamp((reach - edge) / reach, 0, 1) * 0.85;
-      A.R(g, x, y, r > 0.7 ? 2 : 1, 1, r > 0.5 ? '#ffffff' : '#bfe8ff');
+      q.globalAlpha = clamp((reach - edge) / reach, 0, 1) * 0.85;
+      A.R(q, x, y, r > 0.7 ? 2 : 1, 1, r > 0.5 ? '#ffffff' : '#bfe8ff');
       if (r > 0.85) {
-        A.R(g, x - 1, y, 3, 1, '#e6f6ff');
-        A.R(g, x, y - 1, 1, 3, '#e6f6ff');
+        A.R(q, x - 1, y, 3, 1, '#e6f6ff');
+        A.R(q, x, y - 1, 1, 3, '#e6f6ff');
       }
     }
+  }
+  function dibujarEscarcha(vw: number, vh: number) {
+    const k = s.hielo;
+    const kq = Math.round(k * 48) / 48;
+    const m = g.getTransform();
+    const W = g.canvas.width, H = g.canvas.height;
+    const clave = `${kq}|${vw}|${vh}|${W}|${H}|${m.a}|${m.d}|${m.e}|${m.f}`;
+    if (clave !== claveHielo) {
+      capaHielo ??= document.createElement('canvas');
+      if (capaHielo.width !== W || capaHielo.height !== H) {
+        capaHielo.width = W;
+        capaHielo.height = H;
+      }
+      const q = capaHielo.getContext('2d')!;
+      q.setTransform(1, 0, 0, 1, 0, 0);
+      q.clearRect(0, 0, W, H);
+      q.setTransform(m);
+      q.imageSmoothingEnabled = false;
+      cristales(q, kq, vw, vh);
+      q.globalAlpha = 1;
+      claveHielo = clave;
+    }
+    g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.globalAlpha = 1;
+    g.drawImage(capaHielo!, 0, 0);
+    g.restore();
     // A cold blue tint over everything.
     g.globalAlpha = k * 0.18;
     g.fillStyle = '#9ad8ff';
@@ -6792,7 +6833,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     if ((!teclaX && !teclaY) || turn || s.despegue || s.attract) return null;
     teclaK = Math.min(1, teclaK + dt / 0.16);
     if (teclaK >= 1) return null;
-    const v = Math.hypot(p.vx, p.vy);
+    const v = hyp(p.vx, p.vy);
     const camino = v > 5 ? Math.atan2(p.vy, p.vx) : p.rumbo;
     let err = Math.atan2(teclaY, teclaX) - camino;
     err = Math.atan2(Math.sin(err), Math.cos(err));
@@ -7051,7 +7092,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   };
   raf = requestAnimationFrame(frame);
 
-  if (import.meta.env.DEV) (window as unknown as { __vuelo: unknown }).__vuelo = { s, input, view, fit, zoom, calidad, start, nextWave, step, draw, LT, JF, HG, cambiarMapa, prepararTormenta, cambiarAvion, impactoBomba, hurtFighter, MS, GR, G, AE, CZ, FA, AB, ground, abatirAereo, hurtCar, spawnAir, A, AD, drawPlaneGiro, mar, AG, blast };
+  if (import.meta.env.DEV || import.meta.env.VITE_PRUEBAS === "1") (window as unknown as { __vuelo: unknown }).__vuelo = { s, input, view, fit, zoom, calidad, start, nextWave, step, draw, LT, JF, HG, cambiarMapa, prepararTormenta, cambiarAvion, impactoBomba, hurtFighter, MS, GR, G, AE, CZ, FA, AB, ground, abatirAereo, hurtCar, spawnAir, A, AD, drawPlaneGiro, mar, AG, blast };
 
   return {
     start,
@@ -7151,7 +7192,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       const p = s.plane;
       const vx = px / view.s - (p.x - s.camX);
       const vy = toS(p.y) - py / view.s;
-      const d = Math.hypot(vx, vy);
+      const d = hyp(vx, vy);
       if (d < 6) return;
       turn = 0;
       touch.x = vx / d;

@@ -18,6 +18,8 @@
  * Coordenadas del mundo: x a la derecha, y = altitud hacia arriba.
  */
 import { altoVista, anchoVista } from './lienzo';
+import { hueco, type Hueco } from './atlas';
+import * as LT from './lote';
 
 /* ── Constantes ─────────────────────────────────────────────────────────── */
 
@@ -60,11 +62,23 @@ function idColor(c: string): number {
  * puestos de una vez (un halo grande eran ~9000 fillRect: un tirón la primera
  * vez que estallaba algo así de grande). Mismo resultado que los fillRect de 1 px.
  */
-function pixeles(g: CanvasRenderingContext2D, w: number, h: number, color: string) {
-  g.fillStyle = color;
-  g.fillRect(0, 0, 1, 1);
-  const muestra = g.getImageData(0, 0, 1, 1).data;
-  g.clearRect(0, 0, 1, 1);
+let gMuestra: CanvasRenderingContext2D | null = null;
+/** Los píxeles van al rectángulo w×h con esquina (ox, oy) de `g`. */
+function pixeles(g: CanvasRenderingContext2D, ox: number, oy: number, w: number, h: number, color: string) {
+  // Hex colours are read as text; anything else is painted once on a scratch
+  // pixel and read back (a readback stalls the GPU, and new halos appear mid-battle).
+  let muestra: ArrayLike<number>;
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color);
+  if (hex) {
+    const h6 = hex[1].length === 3 ? hex[1].replace(/./g, '$&$&') : hex[1];
+    muestra = [parseInt(h6.slice(0, 2), 16), parseInt(h6.slice(2, 4), 16), parseInt(h6.slice(4, 6), 16), 255];
+  } else {
+    gMuestra ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    gMuestra.clearRect(0, 0, 1, 1);
+    gMuestra.fillStyle = color;
+    gMuestra.fillRect(0, 0, 1, 1);
+    muestra = gMuestra.getImageData(0, 0, 1, 1).data;
+  }
   const img = g.createImageData(w, h);
   const d = new Uint32Array(img.data.buffer);
   const v = new Uint32Array(new Uint8ClampedArray([muestra[0], muestra[1], muestra[2], muestra[3]]).buffer)[0];
@@ -73,21 +87,19 @@ function pixeles(g: CanvasRenderingContext2D, w: number, h: number, color: strin
       d[y * w + x] = v;
     },
     listo() {
-      g.putImageData(img, 0, 0);
+      g.putImageData(img, ox, oy);
     },
   };
 }
 
-const sprLuz: (HTMLCanvasElement | undefined)[] = [];
-/** Disco tramado: centro lleno, damero, borde a 25 %. `par` = fase de la trama. */
-function halo(col: number, r: number, par: number): HTMLCanvasElement {
+const sprLuz: (Hueco | undefined)[] = [];
+/** Disco tramado: centro lleno, damero, borde a 25 %. `par` = fase de la trama. En el atlas (lote WebGL). */
+function halo(col: number, r: number, par: number): Hueco {
   const k = (col * (MAX_RL + 1) + r) * 2 + par;
   let s = sprLuz[k];
   if (!s) {
-    s = document.createElement('canvas');
-    s.width = s.height = 2 * r + 1;
-    const g = s.getContext('2d')!;
-    const px = pixeles(g, s.width, s.height, colores[col]);
+    s = hueco(2 * r + 1);
+    const px = pixeles(s.g, s.x, s.y, s.w, s.h, colores[col]);
     const r1 = r * 0.4, r2 = r * 0.72;
     const rr = r * r + r * 0.6;
     for (let dy = -r; dy <= r; dy++)
@@ -117,7 +129,7 @@ function elipse(rx: number, par: number): HTMLCanvasElement {
     s.width = 2 * rx + 1;
     s.height = 2 * ry + 1;
     const g = s.getContext('2d')!;
-    const px = pixeles(g, s.width, s.height, SOMBRA);
+    const px = pixeles(g, 0, 0, s.width, s.height, SOMBRA);
     for (let dy = -ry; dy <= ry; dy++)
       for (let dx = -rx; dx <= rx; dx++) {
         const u = (dx * dx) / (rx * rx + 0.5) + (dy * dy) / (ry * ry + 0.5);
@@ -216,6 +228,8 @@ export function dibujarLuces(
   const op = g.globalCompositeOperation, alfa0 = g.globalAlpha;
   g.imageSmoothingEnabled = false;
   g.globalCompositeOperation = 'lighter';
+  // The halos add up, so they all go to the GPU in one batch (lote.ts), laid with 'lighter'.
+  const lote = LT.empezar(g, true);
   const W = anchoVista(g) + MARGEN, H = altoVista(g) + MARGEN;
   const cuadro = Math.floor(t * 30);
   const base = 0.5 + 0.5 * noche, crece = 1 + 0.3 * noche;
@@ -229,19 +243,26 @@ export function dibujarLuces(
     const q = toScreen(L.x[i], L.y[i]);
     const x = Math.round(q[0]), y = Math.round(q[1]);
     if (x < -MARGEN || y < -MARGEN || x > W || y > H) continue;
-    g.globalAlpha = alfa0 * a * base;
     const h = halo(L.col[i], r, (x + y) & 1);
-    g.drawImage(h, x - r, y - r);
+    if (lote) LT.sprite(h, x - r, y - r, a * base);
+    else {
+      g.globalAlpha = alfa0 * a * base;
+      g.drawImage(h.c, h.x, h.y, h.w, h.h, x - r, y - r, h.w, h.h);
+    }
     // Reflection on the water: half height, wobbling sideways, fading with the gap.
     if (ySup >= 0 && y < ySup && ySup - y < REFLEJO) {
       const k = 1 - (ySup - y) / REFLEJO;
       const ry = Math.max(1, r >> 1);
       const yr = ySup + 2 + Math.round((ySup - y) * 0.3);
       const dx = ((cuadro >> 1) + L.sem[i]) & 1 ? 1 : -1;
-      g.globalAlpha = alfa0 * a * k * (0.18 + 0.32 * noche);
-      g.drawImage(h, x - r + dx, yr - (ry >> 1), 2 * r + 1, ry + 1);
+      if (lote) LT.spriteEsc(h, x - r + dx, yr - (ry >> 1), 2 * r + 1, ry + 1, a * k * (0.18 + 0.32 * noche));
+      else {
+        g.globalAlpha = alfa0 * a * k * (0.18 + 0.32 * noche);
+        g.drawImage(h.c, h.x, h.y, h.w, h.h, x - r + dx, yr - (ry >> 1), 2 * r + 1, ry + 1);
+      }
     }
   }
+  if (lote) LT.terminar();
   g.globalCompositeOperation = op;
   g.globalAlpha = alfa0;
 }

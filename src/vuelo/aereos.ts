@@ -2,6 +2,7 @@ import * as D from '../game/dulce';
 import { P } from '../game/dulce';
 import { GRAVEDAD, solucionTiro } from './fisica-armas';
 import { lineaLibre, nivelIA, type Vista } from './ia';
+import { hyp } from './vec';
 
 /*
  * Aerial enemies, all flown by mice:
@@ -279,7 +280,7 @@ export function tipoParaAltura(ola: number, rnd: () => number = Math.random, alt
 /** Accelerates (vx, vy) towards the wanted velocity, limited to aMax. */
 function dirigir(a: Aereo, wx: number, wy: number, aMax: number, dt: number) {
   let ax = (wx - a.vx) * 4, ay = (wy - a.vy) * 4;
-  const m = Math.hypot(ax, ay);
+  const m = hyp(ax, ay);
   if (m > aMax) {
     ax *= aMax / m;
     ay *= aMax / m;
@@ -289,7 +290,7 @@ function dirigir(a: Aereo, wx: number, wy: number, aMax: number, dt: number) {
 }
 
 function limitar(a: Aereo, vMax: number) {
-  const s = Math.hypot(a.vx, a.vy);
+  const s = hyp(a.vx, a.vy);
   if (s > vMax) {
     a.vx *= vMax / s;
     a.vy *= vMax / s;
@@ -377,7 +378,7 @@ function separacion(a: Aereo, todos: Aereo[], dist: number) {
   for (const o of todos) {
     if (o === a || o.hp <= 0) continue;
     const dx = a.x - o.x, dy = a.y - o.y;
-    const d = Math.hypot(dx, dy);
+    const d = hyp(dx, dy);
     const lim = dist + (o.tipo === 'dron' ? 0 : 10);
     if (d < lim && d > 1e-3) {
       const f = (lim - d) / lim;
@@ -431,12 +432,12 @@ function pasoHeli(a: Aereo, todos: Aereo[], vista: Vista, dt: number): Resultado
   // Strafing: it slides sideways across the plane's line while it fires (a
   // moving gun is harder to hit back).
   if (a.rafaga > 0 || a.aviso! > 0) {
-    const d0 = Math.hypot(av.x - a.x, av.y - a.y) || 1;
+    const d0 = hyp(av.x - a.x, av.y - a.y) || 1;
     const sgn = a.semilla < 0.5 ? 1 : -1;
     wx += (-(av.y - a.y) / d0) * 55 * sgn;
     wy += ((av.x - a.x) / d0) * 55 * sgn;
   }
-  const s = Math.hypot(wx, wy);
+  const s = hyp(wx, wy);
   if (s > vMax) {
     wx *= vMax / s;
     wy *= vMax / s;
@@ -461,7 +462,7 @@ function pasoHeli(a: Aereo, todos: Aereo[], vista: Vista, dt: number): Resultado
   // Bursts.
   const disparos: Disparo[] = [];
   const dx = av.x - a.x, dy = av.y - a.y;
-  const dist = Math.hypot(dx, dy);
+  const dist = hyp(dx, dy);
   a.cd -= dt;
   if (a.rafaga <= 0 && !(a.aviso! > 0) && a.cd <= 0 && av.vivo && dist < lerp(220, 290, kd) && Math.sign(dx) === a.mira && lineaLibre(a.x, a.y, av.x, av.y, vista.suelo)) {
     // Telegraph first: the nose light blinks (and a "!") before the burst.
@@ -509,7 +510,7 @@ function noSolapar(a: Aereo, todos: Aereo[]) {
   for (const o of todos) {
     if (o === a || o.hp <= 0 || o.tipo !== 'dron') continue;
     const dx = a.x - o.x, dy = a.y - o.y;
-    const d = Math.hypot(dx, dy);
+    const d = hyp(dx, dy);
     const min = radio(a) * 2 + 2;
     if (d < min) {
       const ux = d > 1e-3 ? dx / d : Math.cos(a.id), uy = d > 1e-3 ? dy / d : Math.sin(a.id);
@@ -532,7 +533,7 @@ function pasoDron(a: Aereo, todos: Aereo[], vista: Vista, dt: number): Resultado
   const rAvion = vista.radioAvion ?? 9;
 
   // Kamikaze hit.
-  if (av.vivo && Math.hypot(av.x - a.x, av.y - a.y) < radio(a) + rAvion) {
+  if (av.vivo && hyp(av.x - a.x, av.y - a.y) < radio(a) + rAvion) {
     a.hp = 0;
     return { embestida: true };
   }
@@ -568,11 +569,11 @@ function pasoDron(a: Aereo, todos: Aereo[], vista: Vista, dt: number): Resultado
   if (a.fase === 1) {
     // Pursuit with lead (intercept where the plane will be).
     vMax = Math.min(215, lerp(165, 200, kd) + a.ola * 1.5);
-    const d = Math.hypot(av.x - a.x, av.y - a.y);
+    const d = hyp(av.x - a.x, av.y - a.y);
     const tl = clamp(d / vMax, 0, 1.2);
     wx = av.x + av.vx * tl - a.x;
     wy = av.y + av.vy * tl - a.y;
-    const m = Math.hypot(wx, wy) || 1;
+    const m = hyp(wx, wy) || 1;
     wx = (wx / m) * vMax;
     wy = (wy / m) * vMax;
   } else {
@@ -595,7 +596,7 @@ function pasoDron(a: Aereo, todos: Aereo[], vista: Vista, dt: number): Resultado
   let n = 0, cx = 0, cy = 0, ax = 0, ay = 0;
   for (const o of todos) {
     if (o === a || o.hp <= 0 || o.tipo !== 'dron' || o.grupo !== a.grupo) continue;
-    const d = Math.hypot(o.x - a.x, o.y - a.y);
+    const d = hyp(o.x - a.x, o.y - a.y);
     if (d < 60) {
       n++;
       cx += o.x;
@@ -678,7 +679,7 @@ function aSegmento(px: number, py: number, x0: number, y0: number, ang: number, 
   const ux = Math.cos(ang), uy = Math.sin(ang);
   const s = clamp((px - x0) * ux + (py - y0) * uy, 0, L);
   const cx = x0 + ux * s, cy = y0 + uy * s;
-  return { d: Math.hypot(px - cx, py - cy), x: cx, y: cy };
+  return { d: hyp(px - cx, py - cy), x: cx, y: cy };
 }
 
 /** How far a beam from (x, y) along `ang` goes before it meets the ground (max `L`). */
@@ -712,7 +713,7 @@ function pasoOvni(a: Aereo, todos: Aereo[], vista: Vista, dt: number): Resultado
   o.tractorCd -= dt;
   o.atrapado = false;
   const dx = av.x - a.x, dy = av.y - a.y;
-  const dist = Math.hypot(dx, dy);
+  const dist = hyp(dx, dy);
   const angAvion = Math.atan2(dy, dx);
   const frenar = (k: number) => {
     const f = Math.exp(-k * dt);
@@ -731,7 +732,7 @@ function pasoOvni(a: Aereo, todos: Aereo[], vista: Vista, dt: number): Resultado
       const sep = separacion(a, todos, 50);
       wx += sep.sx * 260;
       wy += sep.sy * 260;
-      const m = Math.hypot(wx, wy);
+      const m = hyp(wx, wy);
       if (m > vMax) {
         wx *= vMax / m;
         wy *= vMax / m;
@@ -782,7 +783,7 @@ function pasoOvni(a: Aereo, todos: Aereo[], vista: Vista, dt: number): Resultado
       const e = s * s * (3 - 2 * s);
       const tg = objetivoOvni(o, av, vista);
       const ex = tg.x - o.x0, ey = tg.y - o.y0;
-      const L = Math.hypot(ex, ey) || 1;
+      const L = hyp(ex, ey) || 1;
       const b = Math.min(90, L * 0.35) * Math.sin(Math.PI * s) * o.lado;
       const px = o.x0 + ex * e - (ey / L) * b;
       const py = o.y0 + ey * e + (ex / L) * b;
@@ -1327,7 +1328,7 @@ export function dibujarRayo(g: Ctx, a: Aereo, sx: number, sy: number, t: number)
       for (let s = 4; s < L; s += 4) if ((s / 4 + Math.floor(t * 20)) % 2 < 1) g.fillRect(Math.round(ox + ux * s), Math.round(oy + uy * s), 2, 2);
     }
     // Reticle on the locked point (if it's within reach).
-    const L = Math.min(o.largo, Math.hypot(o.bx - a.x, o.by - a.y));
+    const L = Math.min(o.largo, hyp(o.bx - a.x, o.by - a.y));
     const rx = Math.round(ox + ux * L), ry = Math.round(oy + uy * L);
     const r = Math.round(lerp(9, 4, k));
     g.fillStyle = Math.floor(t * 12) % 2 ? '#ff4a6a' : P.white;
@@ -1409,7 +1410,7 @@ export function dibujarProyectil(g: Ctx, p: Proyectil, sx: number, sy: number, t
   const x = Math.round(sx), y = Math.round(sy);
   if (p.tipo === 'balin' && p.trazador) {
     // Machine-gun tracer: a hot streak along its flight.
-    const v = Math.hypot(p.vx, p.vy) || 1;
+    const v = hyp(p.vx, p.vy) || 1;
     // Thicker, with a dark outline so it reads on sunset pinks and lilacs.
     for (let i = 1; i <= 5; i++) {
       const tx = Math.round(x - (p.vx / v) * i * 2), ty = Math.round(y + (p.vy / v) * i * 2);

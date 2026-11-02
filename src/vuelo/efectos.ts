@@ -1,5 +1,8 @@
 import { tone } from '../game/dulce';
 import { altoVista, anchoVista } from './lienzo';
+import { hyp } from './vec';
+import { hueco, type Hueco } from './atlas';
+import * as LT from './lote';
 
 /*
  * Efectos «dulces»: explosiones, escombros, fuego y humo en pixel art pastel,
@@ -145,7 +148,7 @@ type Pieza = {
   edad: number;
   ac: number;
   n: number;
-  spr: HTMLCanvasElement[] | null; // 16 rotaciones
+  spr: Hueco[] | null; // 16 rotaciones
 };
 
 type Resto = { activo: boolean; x: number; y: number; ancho: number; edad: number; vida: number; acF: number; acH: number };
@@ -209,30 +212,16 @@ function lienzo(w: number, h: number) {
 }
 
 /*
- * Atlas: todas las bolitas y chispas viven en unas pocas hojas grandes, así
- * el navegador agrupa los drawImage de la misma textura. Se llena una sola vez
+ * Atlas: todas las bolitas y chispas viven en las hojas compartidas
+ * (atlas.ts), así el navegador agrupa los drawImage de la misma textura y el
+ * lote WebGL (lote.ts) las pinta todas de una pasada. Se llena una sola vez
  * (`precalentar`) para que no haya tirones al crear sprites en pleno combate.
  */
-type Spr = { h: HTMLCanvasElement; x: number; y: number; w: number; a: number; o: number };
-const HOJA = 1024;
-const hojas: HTMLCanvasElement[] = [];
-let hx = 0, hy = 0, hfila = 0;
+type Spr = { hu: Hueco; w: number; a: number; o: number };
 function reservar(w: number, a: number, pinta: (g: CanvasRenderingContext2D, x: number, y: number) => void): Spr {
-  if (hx + w + 1 > HOJA) {
-    hx = 0;
-    hy += hfila + 1;
-    hfila = 0;
-  }
-  if (!hojas.length || hy + a + 1 > HOJA) {
-    hojas.push(lienzo(HOJA, HOJA));
-    hx = hy = hfila = 0;
-  }
-  const h = hojas[hojas.length - 1];
-  const s: Spr = { h, x: hx, y: hy, w, a, o: (w - 1) >> 1 };
-  pinta(h.getContext('2d')!, hx, hy);
-  hx += w + 1;
-  hfila = Math.max(hfila, a);
-  return s;
+  const hu = hueco(w, a);
+  pinta(hu.g, hu.x, hu.y);
+  return { hu, w, a, o: (w - 1) >> 1 };
 }
 
 const K_CUERPO = 0, K_LINEA = 1, K_LUZ = 2, K_JUNTO = 3; // 0–2 = índice en COLORES; 3 = contorno + cuerpo
@@ -289,15 +278,17 @@ function precalentar() {
     for (let e = 0; e < 2; e++) for (let d = 0; d < 16; d++) for (let l = 0; l < LARGO_CHISPA; l++) chispaSpr(p, e, d, l);
 }
 
-const sprAnillo: (HTMLCanvasElement | undefined)[] = [];
+const sprAnillo: (Hueco | undefined)[] = [];
 /** Anillo de onda: tipo 0 redondo, 1 plano (sobre el suelo), 2 cúpula (solo mitad de arriba); grosor 1–2. */
-function anillo(tipo: number, r: number, grueso: number): HTMLCanvasElement {
+function anillo(tipo: number, r: number, grueso: number): Hueco {
   const i = ((tipo * 2 + grueso - 1) * (MAX_RA + 1)) + r;
   let s = sprAnillo[i];
   if (!s) {
     const ry = tipo === 1 ? Math.max(2, Math.round(r * 0.3)) : r;
-    s = lienzo(2 * r + 3, 2 * ry + 3);
-    const g = s.getContext('2d')!;
+    s = hueco(2 * r + 3, 2 * ry + 3);
+    const g = s.g;
+    g.save();
+    g.translate(s.x, s.y);
     const ancho = (rx: number, ryy: number, dy: number) =>
       Math.abs(dy) > ryy ? -1 : Math.round(rx * Math.sqrt(Math.max(0, 1 - (dy * dy) / (ryy * ryy + ryy * 0.6))));
     const cx = r + 1, cy = ry + 1;
@@ -318,6 +309,7 @@ function anillo(tipo: number, r: number, grueso: number): HTMLCanvasElement {
         }
       }
     }
+    g.restore();
     sprAnillo[i] = s;
   }
   return s;
@@ -347,9 +339,9 @@ function piezaGenerica(color: string): HTMLCanvasElement {
   return s;
 }
 
-const rotaciones = new WeakMap<HTMLCanvasElement, HTMLCanvasElement[]>();
+const rotaciones = new WeakMap<HTMLCanvasElement, Hueco[]>();
 /** 16 rotaciones del sprite, vecino más cercano (píxeles nítidos). */
-function rotar(src: HTMLCanvasElement): HTMLCanvasElement[] {
+function rotar(src: HTMLCanvasElement): Hueco[] {
   let out = rotaciones.get(src);
   if (out) return out;
   out = [];
@@ -360,15 +352,20 @@ function rotar(src: HTMLCanvasElement): HTMLCanvasElement[] {
   } catch {
     datos = null;
   }
-  const D = Math.ceil(Math.hypot(w, h)) + 2;
+  const D = Math.ceil(hyp(w, h)) + 2;
   for (let k = 0; k < 16; k++) {
-    const c = lienzo(D, D);
-    const g = c.getContext('2d')!;
+    const c = hueco(D, D);
+    const g = c.g;
     if (!datos) {
+      g.save();
+      g.beginPath();
+      g.rect(c.x, c.y, D, D);
+      g.clip();
       g.imageSmoothingEnabled = false;
-      g.translate(D / 2, D / 2);
+      g.translate(c.x + D / 2, c.y + D / 2);
       g.rotate((-k * Math.PI) / 8);
       g.drawImage(src, -w / 2, -h / 2);
+      g.restore();
     } else {
       const img = g.createImageData(D, D);
       const a = (k * Math.PI) / 8, cs = Math.cos(a), sn = Math.sin(a);
@@ -385,7 +382,7 @@ function rotar(src: HTMLCanvasElement): HTMLCanvasElement[] {
           img.data[d + 2] = datos[o + 2];
           img.data[d + 3] = 255;
         }
-      g.putImageData(img, 0, 0);
+      g.putImageData(img, c.x, c.y);
     }
     out.push(c);
   }
@@ -1177,6 +1174,8 @@ export function dibujar(
 ): void {
   g.imageSmoothingEnabled = false;
   const alfa0 = g.globalAlpha;
+  alfaBase = alfa0;
+  alfaRel = 1;
   const Wc = anchoVista(g) + MARGEN, Hc = altoVista(g) + MARGEN;
   const X = e.x, Y = e.y, ED = e.edad, VI = e.vida;
   const cuadro = Math.floor(t * 30);
@@ -1241,13 +1240,13 @@ export function dibujar(
     for (let i = 0; i < nb; i++) {
       if (bF[i] || bA[i] !== a) continue;
       if (!puesto) {
-        g.globalAlpha = alfa0 * a * 0.25;
+        alfa(g, a * 0.25);
         puesto = true;
       }
       pon(g, bola(bC[i], K_JUNTO, bR[i]), bX[i], bY[i]);
     }
   }
-  g.globalAlpha = alfa0;
+  alfa(g, 1);
   for (let i = 0; i < nb; i++) if (!bF[i] && bA[i] === 4) pon(g, bola(bC[i], K_LINEA, bR[i]), bX[i], bY[i]);
   for (let i = 0; i < nb; i++) if (!bF[i] && bA[i] === 4) pon(g, bola(bC[i], K_CUERPO, bR[i]), bX[i], bY[i]);
   for (let i = 0; i < nb; i++)
@@ -1264,8 +1263,8 @@ export function dibujar(
       const h = ((j * 97 + 13) * 31) % 101;
       const px = x0 + ((h * r.ancho) / 101) | 0;
       const on = (cuadro + h) % 5;
-      g.fillStyle = on < 2 ? '#ffe048' : on < 4 ? '#ff9a3c' : '#ff7090';
-      g.fillRect(px, y0 - (h % 3), 2, 1);
+      color(g, on < 2 ? '#ffe048' : on < 4 ? '#ff9a3c' : '#ff7090');
+      caja(g, px, y0 - (h % 3), 2, 1);
     }
   }
 
@@ -1284,22 +1283,22 @@ export function dibujar(
     // Desvanecer al final de la vida.
     const u = ED[i] / VI[i];
     if (u > 0.8 && (cuadro & 1)) continue;
-    g.fillStyle = c1;
+    color(g, c1);
     if (big) {
-      if (fase & 1) g.fillRect(x - 1, y - 2, 3, 4);
-      else g.fillRect(x - 2, y - 1, 4, 3);
-      g.fillStyle = c0;
-      if (fase & 1) g.fillRect(x - 1, y - 2, 2, 3);
-      else g.fillRect(x - 2, y - 1, 3, 2);
+      if (fase & 1) caja(g, x - 1, y - 2, 3, 4);
+      else caja(g, x - 2, y - 1, 4, 3);
+      color(g, c0);
+      if (fase & 1) caja(g, x - 1, y - 2, 2, 3);
+      else caja(g, x - 2, y - 1, 3, 2);
     } else {
-      g.fillRect(x - 1, y - 1, 3, 3);
-      g.fillStyle = c0;
-      if (fase & 1) g.fillRect(x - 1, y - 1, 2, 2);
-      else g.fillRect(x, y - 1, 2, 2);
+      caja(g, x - 1, y - 1, 3, 3);
+      color(g, c0);
+      if (fase & 1) caja(g, x - 1, y - 1, 2, 2);
+      else caja(g, x, y - 1, 2, 2);
     }
     if (e.reb[i] & 128 && u < 0.6) {
-      g.fillStyle = (cuadro + e.sem[i]) & 2 ? '#ffe048' : '#ffffff';
-      g.fillRect(x, y - 2, 1, 1);
+      color(g, (cuadro + e.sem[i]) & 2 ? '#ffe048' : '#ffffff');
+      caja(g, x, y - 2, 1, 1);
     }
   }
 
@@ -1310,7 +1309,7 @@ export function dibujar(
     let k = Math.round((p.ang / (Math.PI * 2)) * 16) % 16;
     if (k < 0) k += 16;
     const s = p.spr[k];
-    g.drawImage(s, Math.round(q[0] - s.width / 2), Math.round(q[1] - s.height / 2));
+    ponH(g, s, Math.round(q[0] - s.w / 2), Math.round(q[1] - s.h / 2));
   }
 
   // 6) Fuego: contornos, cuerpos del más frío al más caliente, brillos.
@@ -1333,27 +1332,27 @@ export function dibujar(
     if (tipo === 7) {
       // Núcleo: disco blanco grande con contorno dorado, un solo cuadro.
       const r = Math.min(MAX_R, Math.round(e.or0[i]));
-      g.globalAlpha = alfa0;
+      alfa(g, 1);
       pon(g, bola(C_AMARILLO, K_LINEA, r), x, y);
       pon(g, bola(C_BLANCO, K_CUERPO, r), x, y);
       continue;
     }
     if (tipo === 2 || tipo === 3) {
       const r = Math.min(MAX_R, Math.round(e.or0[i] + (e.or1[i] - e.or0[i]) * u));
-      g.globalAlpha = alfa0;
+      alfa(g, 1);
       pon(g, bola(C_BLANCO, K_LINEA, r), x, y);
       pon(g, bola(C_BLANCO, K_CUERPO, r), x, y);
       if (tipo === 3) {
         // Rayos en cruz y en diagonal.
         const l = Math.round(r * 2.1), d = Math.round(r * 1.3);
-        g.fillStyle = '#ffffff';
-        g.fillRect(x - l, y - 1, l * 2 + 1, 3);
-        g.fillRect(x - 1, y - l, 3, l * 2 + 1);
+        color(g, '#ffffff');
+        caja(g, x - l, y - 1, l * 2 + 1, 3);
+        caja(g, x - 1, y - l, 3, l * 2 + 1);
         for (let s = r; s <= d; s++) {
-          g.fillRect(x + s, y + s, 2, 2);
-          g.fillRect(x - s - 1, y + s, 2, 2);
-          g.fillRect(x + s, y - s - 1, 2, 2);
-          g.fillRect(x - s - 1, y - s - 1, 2, 2);
+          caja(g, x + s, y + s, 2, 2);
+          caja(g, x - s - 1, y + s, 2, 2);
+          caja(g, x + s, y - s - 1, 2, 2);
+          caja(g, x - s - 1, y - s - 1, 2, 2);
         }
       }
       continue;
@@ -1361,11 +1360,11 @@ export function dibujar(
     const ease = 1 - (1 - u) * (1 - u);
     const r = Math.min(MAX_RA, Math.max(2, Math.round(e.or0[i] + (e.or1[i] - e.or0[i]) * ease)));
     const a = u < 0.55 ? 4 : u < 0.75 ? 3 : u < 0.9 ? 2 : 1;
-    g.globalAlpha = alfa0 * a * 0.25;
+    alfa(g, a * 0.25);
     const s = anillo(tipo === 4 ? 1 : tipo >= 5 ? 2 : 0, r, (tipo === 1 || tipo === 6) && u < 0.5 ? 2 : 1);
-    g.drawImage(s, x - ((s.width - 1) >> 1), y - ((s.height - 1) >> 1));
+    ponH(g, s, x - ((s.w - 1) >> 1), y - ((s.h - 1) >> 1));
   }
-  g.globalAlpha = alfa0;
+  alfa(g, 1);
 
   // 8) Chispas con cola (encima de todo).
   for (let j = 0; j < nc; j++) {
@@ -1397,14 +1396,14 @@ export function dibujar(
     const fase = (cuadro + e.sem[i]) & 7;
     if (u > 0.7 && fase & 1) continue;
     if (u < 0.6) {
-      g.globalAlpha = alfa0 * (fase < 4 ? 0.5 : 0.25);
-      g.fillStyle = u < 0.3 ? '#ffc47a' : '#ff9a3c';
-      g.fillRect(x - 1, y, 3, 1);
-      g.fillRect(x, y - 1, 1, 3);
-      g.globalAlpha = alfa0;
+      alfa(g, (fase < 4 ? 0.5 : 0.25));
+      color(g, u < 0.3 ? '#ffc47a' : '#ff9a3c');
+      caja(g, x - 1, y, 3, 1);
+      caja(g, x, y - 1, 1, 3);
+      alfa(g, 1);
     }
-    g.fillStyle = u < 0.25 ? '#ffffff' : u < 0.55 ? (fase < 6 ? '#fff6b0' : '#ffe048') : fase < 4 ? '#ffe048' : '#ff9a3c';
-    g.fillRect(x, y, 1, 1);
+    color(g, u < 0.25 ? '#ffffff' : u < 0.55 ? (fase < 6 ? '#fff6b0' : '#ffe048') : fase < 4 ? '#ffe048' : '#ff9a3c');
+    caja(g, x, y, 1, 1);
   }
 
   // 10) Destellos de premio y papel picado (encima: son la recompensa).
@@ -1421,9 +1420,9 @@ export function dibujar(
       if (u > 0.85 && (cuadro + sem) & 1) continue;
       const [c0, c1] = CONFETI[e.pal[i] % CONFETI.length];
       const giro = ((cuadro >> 1) + sem) & 3;
-      g.fillStyle = giro === 2 ? c1 : c0;
-      if (giro === 1 || giro === 3) g.fillRect(x, y - 1, 1, 2);
-      else g.fillRect(x - 1, y, 2 + (sem & 1), 1 + (giro === 0 ? 1 : 0));
+      color(g, giro === 2 ? c1 : c0);
+      if (giro === 1 || giro === 3) caja(g, x, y - 1, 1, 2);
+      else caja(g, x - 1, y, 2 + (sem & 1), 1 + (giro === 0 ? 1 : 0));
       continue;
     }
     // Estrella: crece de golpe (impacto), se sostiene y se apaga titilando.
@@ -1432,35 +1431,58 @@ export function dibujar(
     if (u > 0.75 && (cuadro + sem) & 1) continue;
     const [brazo, punta] = ESTRELLAS[e.pal[i] % ESTRELLAS.length];
     if (tam === 0) {
-      g.fillStyle = punta;
-      g.fillRect(x, y, 1, 1);
+      color(g, punta);
+      caja(g, x, y, 1, 1);
       continue;
     }
     // Brazos finos de 1 px; la punta, más saturada; el centro, blanco.
-    g.fillStyle = punta;
-    g.fillRect(x - tam, y, tam * 2 + 1, 1);
-    g.fillRect(x, y - tam, 1, tam * 2 + 1);
+    color(g, punta);
+    caja(g, x - tam, y, tam * 2 + 1, 1);
+    caja(g, x, y - tam, 1, tam * 2 + 1);
     if (tam > 1) {
-      g.fillStyle = brazo;
-      g.fillRect(x - tam + 1, y, tam * 2 - 1, 1);
-      g.fillRect(x, y - tam + 1, 1, tam * 2 - 1);
+      color(g, brazo);
+      caja(g, x - tam + 1, y, tam * 2 - 1, 1);
+      caja(g, x, y - tam + 1, 1, tam * 2 - 1);
     }
     if (tam === 3) {
-      g.globalAlpha = alfa0 * 0.5;
-      g.fillRect(x - 1, y - 1, 1, 1);
-      g.fillRect(x + 1, y - 1, 1, 1);
-      g.fillRect(x - 1, y + 1, 1, 1);
-      g.fillRect(x + 1, y + 1, 1, 1);
-      g.globalAlpha = alfa0;
+      alfa(g, 0.5);
+      caja(g, x - 1, y - 1, 1, 1);
+      caja(g, x + 1, y - 1, 1, 1);
+      caja(g, x - 1, y + 1, 1, 1);
+      caja(g, x + 1, y + 1, 1, 1);
+      alfa(g, 1);
     }
-    g.fillStyle = '#ffffff';
-    g.fillRect(x, y, 1, 1);
+    color(g, '#ffffff');
+    caja(g, x, y, 1, 1);
   }
-  g.globalAlpha = alfa0;
+  alfa(g, 1);
 }
 
 const ORDEN_FUEGO = [C_TIBIO, C_AGUA, C_ROSA, C_LILA, C_NARANJA, C_CIAN, C_ESPUMA, C_AMARILLO, C_BLANCO, C_CLARO];
 
+/*
+ * Lo que dibuja `dibujar`: con el lote WebGL activo (lote.ts) cada sprite y
+ * cada rectángulo va al lote, si no, directo al lienzo, igual que antes. El
+ * alfa se lleva relativo al del lienzo al empezar (el lote lo multiplica).
+ */
+let alfaBase = 1, alfaRel = 1, colorAct = '#ffffff';
+function alfa(g: CanvasRenderingContext2D, rel: number) {
+  alfaRel = rel;
+  g.globalAlpha = alfaBase * rel;
+}
+function color(g: CanvasRenderingContext2D, c: string) {
+  colorAct = c;
+  if (!LT.juntando()) g.fillStyle = c;
+}
+function caja(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  if (LT.juntando()) LT.rect(x, y, w, h, colorAct, alfaRel);
+  else g.fillRect(x, y, w, h);
+}
+/** Un hueco del atlas con su esquina en (x, y). */
+function ponH(g: CanvasRenderingContext2D, h: Hueco, x: number, y: number) {
+  if (LT.juntando()) LT.sprite(h, x, y, alfaRel);
+  else g.drawImage(h.c, h.x, h.y, h.w, h.h, x, y, h.w, h.h);
+}
 function pon(g: CanvasRenderingContext2D, s: Spr, x: number, y: number) {
-  g.drawImage(s.h, s.x, s.y, s.w, s.a, x - s.o, y - s.o, s.w, s.a);
+  ponH(g, s.hu, x - s.o, y - s.o);
 }

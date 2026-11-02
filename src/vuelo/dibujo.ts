@@ -96,6 +96,8 @@ function almendritaHead(g: Ctx, x: number, y: number) {
 
 /** Brown skin for the two humans of the squadron: shadow, base, light. */
 const PIEL = ['#6e3e1e', '#9a5c30', '#c07c48'] as const;
+/** Naxo's lighter warm tan (shadow, skin, light). */
+const PIEL_NAXO = ['#a0623a', '#c8854f', '#eab07a'] as const;
 
 /**
  * Naxo: CESFAM nurse with a luchador's build, a round face, a punk crest
@@ -103,13 +105,14 @@ const PIEL = ['#6e3e1e', '#9a5c30', '#c07c48'] as const;
  * thin wire. Looking forward (+x); (x, y) is the chin.
  */
 function naxoHead(g: Ctx, x: number, y: number) {
-  const [S0, S, S1] = PIEL, H = '#2a1e1a', L = '#1c1622', RAP = '#5e3820';
-  D.disc(g, x, y - 3, 4, S);
-  // Full round cheeks and a round jaw.
-  D.oval(g, x + 1, y - 1, 5, 3, S);
+  const [S0, S, S1] = PIEL_NAXO, H = '#2a1e1a', L = '#1c1622', RAP = '#6e4428';
+  // A round moon face: a full disc, chubby cheeks bulging low, a soft round jaw.
+  D.disc(g, x, y - 3, 5, S);
+  D.oval(g, x + 1, y - 1, 6, 3, S);
   R(g, x - 2, y - 2, 2, 2, S0);
   R(g, x + 1, y - 6, 3, 1, S1);
-  R(g, x + 3, y - 2, 1, 1, '#b85a40');
+  R(g, x + 2, y - 3, 2, 1, S1);
+  R(g, x + 3, y - 1, 2, 1, '#e07a5c');
   // Buzzed side of the head and the spiky crest along the top.
   R(g, x - 4, y - 7, 7, 1, RAP);
   R(g, x - 4, y - 6, 2, 3, RAP);

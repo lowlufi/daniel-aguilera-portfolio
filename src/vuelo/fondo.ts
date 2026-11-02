@@ -1,3 +1,4 @@
+import { hyp } from './vec';
 /*
  * El fondo del juego de aviones: todo lo que está detrás del suelo.
  *
@@ -833,7 +834,7 @@ function gloria(): Cv {
   const blanco = P('#ffffff');
   for (let y = 0; y <= R * 2; y++)
     for (let x = 0; x <= R * 2; x++) {
-      const d = Math.hypot(x - R, (y - R) * 1.6);
+      const d = hyp(x - R, (y - R) * 1.6);
       for (const [rr, c, k] of anillos)
         if (Math.abs(d - rr) < 1.1 && tramado(x, y, k * 1.6)) {
           b.d[y * b.w + x] = c;

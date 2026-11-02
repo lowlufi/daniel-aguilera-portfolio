@@ -40,6 +40,7 @@
  */
 
 import type { Avion, Cuerpo, EventoVuelo, Mando, ModeloAvion, Suelo } from './fisica-tipos';
+import { hyp } from './vec';
 
 // ---------------------------------------------------------------- scale ----
 
@@ -579,7 +580,7 @@ function subpaso(
   const w = viento(e.t, a.x, a.y);
   const vax = a.vx - w;
   const vay = a.vy;
-  const V = Math.hypot(vax, vay);
+  const V = hyp(vax, vay);
   const gam = V > 1e-3 ? Math.atan2(vay, vax) : a.rumbo;
   const rho = densidad(a.y);
   const delgado = 1 - 0.8 * smooth(techo - 40, techo + 2, a.y); // thin air near the ceiling
@@ -605,7 +606,7 @@ function subpaso(
   }
 
   // --- fly-by-wire: desired flight direction ----------------------------
-  const mag = Math.hypot(mx, my);
+  const mag = hyp(mx, my);
   let thetaD: number;
   if (mag > 0.2) {
     e.manteniendo = false;
@@ -775,7 +776,7 @@ function contactoSuelo(a: Avion, p: ParamsAvion, e: Estado, suelo: Suelo): numbe
     return -1;
   }
   const pend = (fin(suelo(a.x + 2), gy) - fin(suelo(a.x - 2), gy)) / 4;
-  const nl = Math.hypot(pend, 1);
+  const nl = hyp(pend, 1);
   const nx = -pend / nl;
   const ny = 1 / nl;
   a.y = gy + p.panza;
@@ -814,7 +815,7 @@ function sanear(a: Avion, m: ModeloAvion): void {
     a.vx = Math.cos(a.rumbo) * p.velCrucero;
     a.vy = Math.sin(a.rumbo) * p.velCrucero;
   }
-  const v = Math.hypot(a.vx, a.vy);
+  const v = hyp(a.vx, a.vy);
   if (v > VMAX) {
     a.vx *= VMAX / v;
     a.vy *= VMAX / v;
@@ -849,7 +850,7 @@ function pasoArrastre(c: Cuerpo, dt: number, vientoX: number, k: number, ax = 0)
   for (let i = 0; i < n; i++) {
     const rx = c.vx - vientoX;
     const ry = c.vy;
-    const sp = Math.hypot(rx, ry);
+    const sp = hyp(rx, ry);
     const f = 1 / (1 + k * sp * h);
     c.vx = vientoX + (rx + ax * h) * f;
     c.vy = (ry - G * h) * f;

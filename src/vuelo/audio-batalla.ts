@@ -1,4 +1,5 @@
 import { juegoCallado, sampleOut } from '../game/audio';
+import { hyp } from './vec';
 
 /*
  * Audio de batalla del juego de aviones: todo sintetizado, sin archivos.
@@ -2588,7 +2589,7 @@ export function persecucion(amenazas: Amenaza[], dt: number): void {
   let dGuiado = Infinity;
   for (const a of amenazas) {
     const dx = num(a.dx), dy = num(a.dy), vx = num(a.vx), vy = num(a.vy);
-    const r = Math.max(1, Math.hypot(dx, dy));
+    const r = Math.max(1, hyp(dx, dy));
     if (r > 520) continue;
     const radial = (vx * dx + vy * dy) / r; // > 0 se aleja, < 0 se acerca
     const peligro = (1 / (r + 25)) * (1 + Math.max(0, -radial) / 180);
@@ -2723,7 +2724,7 @@ export function pasada(dx: number, dy: number, velocidad: number): void {
   if (t - ultimaPasada < 0.25) return;
   ultimaPasada = t;
   const v = clamp(num(velocidad, 150), 40, 420);
-  const r = Math.hypot(num(dx), num(dy));
+  const r = hyp(num(dx), num(dy));
   const src = fuente(m, buf(m, 'silbido'), true);
   const g = ganancia(m, 0);
   const p = panner(m.ctx);
@@ -3304,7 +3305,7 @@ export function pasadaCaza(dx: number, dy: number, velocidad: number, id?: numbe
   const m = salida();
   if (!m) return;
   const t = m.ctx.currentTime;
-  const r = Math.hypot(num(dx), num(dy));
+  const r = hyp(num(dx), num(dy));
   if (id !== undefined) {
     for (const [k, v] of cazasCerca) if (t - v > 3) cazasCerca.delete(k);
     if (r > 320) {
@@ -3743,7 +3744,7 @@ export function ovni(dx: number, dy: number, activo: boolean, id: number): void 
   if (!m) return;
   const t = m.ctx.currentTime;
   const x = num(dx), y = num(dy);
-  const r = Math.hypot(x, y);
+  const r = hyp(x, y);
   let o = ovnis.find((q) => q.id === id);
   if (!activo || r > 900) {
     if (o && o.libre < 0) {
@@ -3834,7 +3835,7 @@ export function zepelinMotor(dx: number, dy: number, vivo: boolean): void {
   const t = m.ctx.currentTime;
   mantenerZepelin(t);
   const x = num(dx), y = num(dy);
-  const r = Math.hypot(x, y);
+  const r = hyp(x, y);
   if (!zep) {
     if (!vivo || r > 1500 || vivos + 4 > LIMITE + 6) return;
     const src = fuente(m, buf(m, 'zepelin-motor'), true);
@@ -5665,7 +5666,7 @@ export function entorno(lista: FuenteSonora[]): void {
   for (const f of lista) {
     const c = FUENTE[f.tipo];
     if (!c) continue;
-    const r = Math.hypot(num(f.dx), num(f.dy));
+    const r = hyp(num(f.dx), num(f.dy));
     if (r > c.alcance) continue;
     const prox = 1 - r / c.alcance;
     cands.push({ k: `${f.tipo}:${f.id}`, f, c, r, fuerza: c.vol * prox * prox });
@@ -5718,7 +5719,7 @@ export function entorno(lista: FuenteSonora[]): void {
   let raton: FuenteSonora | null = null;
   let rRaton = 1e9;
   for (const f of lista) {
-    const r = Math.hypot(num(f.dx), num(f.dy));
+    const r = hyp(num(f.dx), num(f.dy));
     const pan = panDe(f.dx);
     const k = `${f.tipo}:${f.id}`;
     if (f.tipo === 'raton') {

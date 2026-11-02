@@ -127,10 +127,10 @@ export function topHead(g: Ctx, x: number, y: number, tilt: number, m: Piloto = 
   if (m === 'naxo') {
     // Naxo: buzzed round head, the punk crest running front to back, ears to both
     // sides, the round dark lenses and the mustache in front.
-    const S = '#9a5c30', S0 = '#6e3e1e';
+    const S = '#c8854f', S0 = '#a0623a';
     R(g, x - 1, y - 4, 2, 1, S0);
     R(g, x - 1, y + 4, 2, 1, S0);
-    D.disc(g, x, y, 3, '#4e3222');
+    D.disc(g, x, y, 3, '#6e4428');
     R(g, x - 3, y, 6, 1, '#2a1e1a');
     R(g, x - 2, y - 1, 1, 3, '#2a1e1a');
     R(g, x, y - 1, 1, 3, '#2a1e1a');

@@ -190,6 +190,8 @@ const CUERPO: Record<'dui' | 'lulu' | 'almendrita', { c: string; s: string; raya
   almendrita: { c: '#b07a40', s: '#2a2030' },
 };
 const PIEL = '#9a5c30', PIEL0 = '#6e3e1e';
+/** Naxo's lighter warm tan. */
+const PIEL_N = '#c8854f', PIEL_N0 = '#a0623a';
 /**
  * The humans on foot, feet at (0, 0) facing +x; returns the chin's height.
  * Naxo: short, built like a luchador (V torso), teal CESFAM scrubs, tattooed arms, white
@@ -213,8 +215,8 @@ function humano(g: G, m: 'naxo' | 'nelo', t: number): number {
     R(g, -5, -11, 10, 3, T);
     R(g, -4, -8, 8, 2, T);
     R(g, 0, -11, 1, 3, T0);
-    R(g, -1, -14, 3, 2, PIEL);
-    R(g, 0, -13, 1, 1, PIEL0);
+    R(g, -1, -14, 3, 2, PIEL_N);
+    R(g, 0, -13, 1, 1, PIEL_N0);
     // Pens in the pocket and the stethoscope round the neck.
     R(g, 2, -12, 1, 2, '#e03a3a');
     R(g, 3, -12, 1, 2, '#3a6ae0');
@@ -225,8 +227,8 @@ function humano(g: G, m: 'naxo' | 'nelo', t: number): number {
       const ax = sx < 0 ? -10 : 7;
       const l = 5 - (sx > 0 ? paso : 0);
       R(g, ax, -14, 4, 3, T);
-      R(g, ax, -11, 4, l, PIEL);
-      R(g, ax + (sx < 0 ? 0 : 3), -11, 1, l, PIEL0);
+      R(g, ax, -11, 4, l, PIEL_N);
+      R(g, ax + (sx < 0 ? 0 : 3), -11, 1, l, PIEL_N0);
       R(g, ax + 1, -10, 1, 2, TA);
       R(g, ax + 2, -8, 1, 1, TA);
       R(g, ax, -11 + l, 4, 1, '#f2eee4');

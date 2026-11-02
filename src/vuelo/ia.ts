@@ -1,4 +1,5 @@
 import { ARRASTRE_BOMBA, GRAVEDAD, explosion, ENERGIA } from './fisica-armas';
+import { hyp } from './vec';
 
 /*
  * The mice's brains for the ground vehicles. Pure functions over a snapshot of
@@ -92,20 +93,24 @@ const cacheAmenazas = new WeakMap<Vista, Amenaza[]>();
 function caidaBomba(b: { x: number; y: number; vx: number; vy: number }, suelo: Vista['suelo'], viento: number): Amenaza | null {
   let x = fin(b.x), y = fin(b.y), vx = fin(b.vx), vy = fin(b.vy);
   const h = 1 / 60;
+  // The ground under the next point is the one under this point next step: one lookup per step.
+  let sx = fin(suelo(x));
   for (let t = 0; t < 5; t += h) {
-    const hp = y - fin(suelo(x));
+    const hp = y - sx;
     const rvx = vx - viento;
-    const s = Math.hypot(rvx, vy);
+    const s = hyp(rvx, vy);
     vx += -ARRASTRE_BOMBA * s * rvx * h;
     vy += (-ARRASTRE_BOMBA * s * vy - G) * h;
     const nx = x + vx * h, ny = y + vy * h;
-    const hn = ny - fin(suelo(nx));
+    const sn = fin(suelo(nx));
+    const hn = ny - sn;
     if (hn <= 0) {
       const f = hp / Math.max(1e-6, hp - hn);
       return { x: x + (nx - x) * f, t: t + h * f, r: 0 };
     }
     x = nx;
     y = ny;
+    sx = sn;
   }
   return null;
 }
@@ -137,18 +142,37 @@ const R_MISIL = (() => {
   return Math.sqrt(Math.max(0, d * d - 81));
 })();
 
+/*
+ * A falling bomb follows the same path whoever asks: its predicted impact is
+ * kept for a moment and only the time left is counted down, instead of
+ * re-simulating ~300 steps for every bomb every frame. Rockets steer, so
+ * theirs is kept for less.
+ */
+type Caida = { t: number; c: Amenaza | null };
+const memCaida = new WeakMap<object, Caida>();
+function caidaGuardada(o: object, t: number, vigencia: number, calc: () => Amenaza | null): Amenaza | null {
+  let m = memCaida.get(o);
+  if (!m || t < m.t || t - m.t > vigencia) {
+    m = { t, c: calc() };
+    memCaida.set(o, m);
+  }
+  if (!m.c) return null;
+  const queda = m.c.t - (t - m.t);
+  return queda > 0 ? { x: m.c.x, t: queda, r: 0 } : null;
+}
+
 function amenazas(vista: Vista): Amenaza[] {
   let a = cacheAmenazas.get(vista);
   if (a) return a;
   a = [];
   const w = fin(vista.viento ?? 0);
   for (const b of vista.bombas) {
-    const c = caidaBomba(b, vista.suelo, w);
-    if (c) a.push({ ...c, r: R_BOMBA });
+    const c = caidaGuardada(b, vista.t, 0.1, () => caidaBomba(b, vista.suelo, w));
+    if (c) a.push({ x: c.x, t: c.t, r: R_BOMBA });
   }
   for (const m of vista.misilesJugador) {
-    const c = caidaMisil(m, vista.suelo);
-    if (c) a.push({ ...c, r: R_MISIL });
+    const c = caidaGuardada(m, vista.t, 0.05, () => caidaMisil(m, vista.suelo));
+    if (c) a.push({ x: c.x, t: c.t, r: R_MISIL });
   }
   cacheAmenazas.set(vista, a);
   return a;
@@ -172,7 +196,7 @@ function avance(x: number, v: number, vd: number, T: number): number {
 
 /** True if the terrain doesn't block the straight line from (x0, y0) to (x1, y1). */
 export function lineaLibre(x0: number, y0: number, x1: number, y1: number, suelo: Vista['suelo']): boolean {
-  const d = Math.hypot(x1 - x0, y1 - y0);
+  const d = hyp(x1 - x0, y1 - y0);
   const n = Math.ceil(d / 6);
   for (let i = 1; i < n; i++) {
     const k = i / n;
@@ -191,8 +215,8 @@ export function adelanto(
   const ax = acel ? clamp(acel.ax, -250, 250) : 0, ay = acel ? clamp(acel.ay, -250, 250) : 0;
   const px = (t: number) => a.x + a.vx * t + 0.25 * ax * t * t;
   const py = (t: number) => a.y + a.vy * t + 0.25 * ay * t * t;
-  let t = Math.hypot(a.x - ox, a.y - oy) / vel;
-  for (let i = 0; i < 4; i++) t = Math.min(3, Math.hypot(px(t) - ox, py(t) - oy) / vel);
+  let t = hyp(a.x - ox, a.y - oy) / vel;
+  for (let i = 0; i < 4; i++) t = Math.min(3, hyp(px(t) - ox, py(t) - oy) / vel);
   return { x: px(t), y: py(t), t };
 }
 
@@ -202,7 +226,7 @@ function tiro(v: VehiculoIA, vista: Vista, k: number, acel?: { ax: number; ay: n
   const oy = v.y + F.canon;
   const p = adelanto(v.x, oy, F.velBala * lerp(1, 1.1, k), a, acel && { ax: acel.ax * k, ay: acel.ay * k });
   const alcance = F.alcance * lerp(1, 1.25, k);
-  const dist = Math.hypot(a.x - v.x, a.y - oy);
+  const dist = hyp(a.x - v.x, a.y - oy);
   const libre = lineaLibre(v.x, oy, p.x, p.y, vista.suelo) || lineaLibre(v.x, oy, a.x, a.y, vista.suelo);
   // A plane high above is still a target: the long-range missiles climb
   // after it (more so in later waves), so flying high is no free escape.
@@ -375,7 +399,7 @@ export function coordinarSalva(vehiculos: VehiculoIA[], vista: Vista, t: number,
   const a = vista.avion;
   const listos = vehiculos.filter((v) => v.kind !== 'margarita' && v.kind !== 'portaaviones' && v.fireT <= 1.2 && tiro(v, vista, k).ok);
   if (listos.length < 2) return out;
-  const cerca = (v: VehiculoIA) => Math.hypot(v.x - a.x, v.y - a.y);
+  const cerca = (v: VehiculoIA) => hyp(v.x - a.x, v.y - a.y);
   listos.sort((p, q) => cerca(p) - cerca(q));
   const izq = listos.find((v) => v.x < a.x - 20);
   const der = listos.find((v) => v.x > a.x + 20);
@@ -396,7 +420,7 @@ export function apuntarSalva(i: number, n: number, ox: number, oy: number, vista
   const a = vista.avion;
   const p = adelanto(ox, oy, velBala, a);
   if (i === 0 || n < 2) return { x: p.x, y: p.y };
-  const s = Math.hypot(a.vx, a.vy) || 1;
+  const s = hyp(a.vx, a.vy) || 1;
   // Perpendicular to the flight path, scaled by how far the plane can turn in the flight time.
   const desv = clamp(p.t * 45, 14, 50) * (i % 2 === 1 ? 1 : -1);
   return { x: p.x - (a.vy / s) * desv, y: Math.max(vista.suelo(p.x) + 15, p.y + (a.vx / s) * desv) };

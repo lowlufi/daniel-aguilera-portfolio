@@ -4,6 +4,7 @@ import * as FA from './fisica-armas';
 import type { Vehiculo } from './fisica-tipos';
 import { adelanto, lineaLibre, nivelIA, type Vista } from './ia';
 import { elegirArmamento, type TipoMisil } from './misiles';
+import { hyp } from './vec';
 
 /*
  * Ground units by size, all driven (or walked) by mice, in the "dulce" look:
@@ -368,7 +369,7 @@ function bombaCerca(x: number, vista: Vista, suelo: (x: number) => number): { x:
 function enAlcance(ox: number, oy: number, vista: Vista, alcance: number, suelo: (x: number) => number) {
   const a = vista.avion;
   if (!a.vivo) return false;
-  const d = Math.hypot(a.x - ox, a.y - oy);
+  const d = hyp(a.x - ox, a.y - oy);
   return d < alcance && a.y > oy + 8 && lineaLibre(ox, oy, a.x, a.y, suelo);
 }
 
@@ -540,7 +541,7 @@ function pasoInfanteria(u: Unidad, vista: Vista, dt: number, suelo: (x: number) 
         vx = u.huye ? u.huye * 36 : -lerp(13, 18, u.semilla);
         u.mira = vx > 0 ? 1 : -1;
         if (!u.huye) {
-          const cerca = a.vivo && Math.hypot(a.x - u.x, a.y - u.y) < 230;
+          const cerca = a.vivo && hyp(a.x - u.x, a.y - u.y) < 230;
           if (puede && p.cd <= 0 && enAlcance(u.x, oy, vista, alcance, suelo)) {
             u.estado = 'apunta';
             u.estadoT = u.arma === 'bazuca' ? 0.5 : 0.25;
@@ -608,7 +609,7 @@ function pasoInfanteria(u: Unidad, vista: Vista, dt: number, suelo: (x: number) 
           u.estado = 'apunta';
           u.estadoT = u.arma === 'bazuca' ? 0.5 : 0.25;
           p.aviso = u.estadoT;
-        } else if (u.estadoT < -1.5 || !a.vivo || Math.hypot(a.x - u.x, a.y - u.y) > 300) {
+        } else if (u.estadoT < -1.5 || !a.vivo || hyp(a.x - u.x, a.y - u.y) > 300) {
           u.estado = 'corre';
           u.cubreX = NaN;
         }
@@ -870,7 +871,7 @@ export function objetivo(u: Unidad): { x: number; y: number; vx: number; vy: num
   return { x: p.wx, y: p.wy, vx: u.vx, vy: u.vy };
 }
 
-const distCaja = (p: Parte, x: number, y: number) => Math.hypot(Math.max(0, Math.abs(x - p.wx) - p.w / 2), Math.max(0, Math.abs(y - p.wy) - p.h / 2));
+const distCaja = (p: Parte, x: number, y: number) => hyp(Math.max(0, Math.abs(x - p.wx) - p.w / 2), Math.max(0, Math.abs(y - p.wy) - p.h / 2));
 
 /** Infantry is harder to kill lying down or in cover. */
 function factorPose(u: Unidad) {
@@ -982,7 +983,7 @@ export function explotar(u: Unidad, x: number, y: number, energia: number, danio
   }
   // Push.
   const c = u.partes[0];
-  const d = Math.hypot(c.wx - x, c.wy - y);
+  const d = hyp(c.wx - x, c.wy - y);
   const imp = ex.impulso(d);
   const nx = (c.wx - x) / (d || 1), ny = (c.wy - y) / (d || 1);
   if (u.tipo === 'infanteria') {

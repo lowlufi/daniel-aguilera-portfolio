@@ -9,6 +9,7 @@
  */
 import { ESCALA } from './fisica-vuelo';
 import type { Avion, Bomba, Cuerpo, Explosion, Misil, Movil, Suelo, Vec, Vehiculo } from './fisica-tipos';
+import { hyp } from './vec';
 
 /**
  * Gravedad del juego, px/s²: la misma del modelo de vuelo (3,5 m por px y 1 s
@@ -222,7 +223,7 @@ export function pasoMisil(
   const { n, h } = subpasos(dt);
   for (let i = 0; i < n; i++) {
     const encendido = m.t >= caida && m.combustible > 0;
-    let sp = Math.hypot(m.vx, m.vy);
+    let sp = hyp(m.vx, m.vy);
     // dirección de la velocidad (o del morro si está casi quieto)
     let ux: number, uy: number;
     if (sp > 1) {
@@ -287,7 +288,7 @@ export function pasoMisil(
       ty += tvy * h;
     }
     // veleta: el morro sigue a la velocidad (rápido con motor, también sin él)
-    sp = Math.hypot(m.vx, m.vy);
+    sp = hyp(m.vx, m.vy);
     if (sp > 5) {
       const rate = m.t < caida ? 4 : 25;
       m.rumbo += difAng(Math.atan2(m.vy, m.vx) - m.rumbo) * Math.min(1, rate * h);
@@ -318,7 +319,7 @@ export function probBengala(m: Misil, bengala: Vec, avion: Vec, cono = MISIL_ENE
   const ex = Math.cos(fin(m.rumbo)), ey = Math.sin(fin(m.rumbo));
   const resp = (p: Vec, brillo: number) => {
     const dx = fin(p.x) - fin(m.x), dy = fin(p.y) - fin(m.y);
-    const d = Math.max(4, Math.hypot(dx, dy));
+    const d = Math.max(4, hyp(dx, dy));
     const c = clamp((dx * ex + dy * ey) / d, -1, 1);
     const ang = Math.acos(c);
     if (ang > cono) return 0;
@@ -378,7 +379,7 @@ export function soltarBomba(desde: Avion, indice: number): Bomba {
 
 function pasoBombaH(b: Bomba, h: number, viento: number) {
   const rvx = b.vx - viento, rvy = b.vy;
-  const s = Math.hypot(rvx, rvy);
+  const s = hyp(rvx, rvy);
   b.vx += -ARRASTRE_BOMBA * s * rvx * h;
   b.vy += (-ARRASTRE_BOMBA * s * rvy - G) * h;
   b.x += b.vx * h;
@@ -431,7 +432,7 @@ export const ARRASTRE_OBUS = 0.0012;
 
 function pasoBalH(c: Cuerpo, h: number, k: number, viento: number) {
   const rvx = c.vx - viento, rvy = c.vy;
-  const s = Math.hypot(rvx, rvy);
+  const s = hyp(rvx, rvy);
   c.vx += -k * s * rvx * h;
   c.vy += (-k * s * rvy - G) * h;
   c.x += c.vx * h;
@@ -535,7 +536,7 @@ export function solucionTiro(
       pasoBalH(c, h, k, 0);
       if (!conGravedad) c.vy += G * h; // sin gravedad: el usuario integrará sin ella
       const qx = px + vx * c.t, qy = py + vy * c.t;
-      const d = Math.hypot(qx - c.x, qy - c.y);
+      const d = hyp(qx - c.x, qy - c.y);
       if (d < bestD) {
         bestD = d;
         bestT = c.t;
@@ -634,7 +635,7 @@ export function pasoEsquirla(e: Cuerpo, dt: number, suelo: Suelo): void {
       e.y = gy;
       continue;
     }
-    const s = Math.hypot(e.vx, e.vy);
+    const s = hyp(e.vx, e.vy);
     e.vx += -ARRASTRE_ESQ * s * e.vx * h;
     e.vy += (-ARRASTRE_ESQ * s * e.vy - G) * h;
     e.x += e.vx * h;
@@ -644,14 +645,14 @@ export function pasoEsquirla(e: Cuerpo, dt: number, suelo: Suelo): void {
       e.y = g2;
       // normal del terreno
       const p = pendiente(suelo, e.x);
-      const ln = Math.hypot(1, p);
+      const ln = hyp(1, p);
       const nx = -p / ln, ny = 1 / ln;
       const vn = e.vx * nx + e.vy * ny;
       if (vn < 0) {
         const tx = e.vx - vn * nx, ty = e.vy - vn * ny;
         e.vx = tx * FRICCION - vn * RESTITUCION * nx;
         e.vy = ty * FRICCION - vn * RESTITUCION * ny;
-        if (Math.hypot(e.vx, e.vy) < 10) {
+        if (hyp(e.vx, e.vy) < 10) {
           e.vx = 0;
           e.vy = 0;
         }
@@ -677,7 +678,7 @@ export function pasoHumo(h: Cuerpo & { r: number }, dt: number, viento: number):
     h.vy += flot * dh - h.vy * Math.min(1, c * dh);
     h.x += h.vx * dh;
     h.y += h.vy * dh;
-    const rel = Math.hypot(h.vx - w, h.vy);
+    const rel = hyp(h.vx - w, h.vy);
     h.r = Math.min(60, h.r + (0.12 * rel + 3 / (1 + h.t)) * dh);
     h.t += dh;
   }

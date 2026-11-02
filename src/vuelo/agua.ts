@@ -1,6 +1,7 @@
 import * as L from './luces';
 import { DIRT } from './dibujo';
 import { NIVEL_MAR } from './oceano';
+import { hyp } from './vec';
 
 /*
  * Everything that happens where something meets the sea: bullet spouts and
@@ -201,7 +202,7 @@ function rastro(m: Mar, x: number, prof: number, n: number, ancho: number) {
  */
 export function bala(m: Mar, x: number, vx: number, vy: number, calibre: number, laser = false, cortina = false): void {
   const cal = Math.max(0.4, Math.min(2.4, calibre));
-  const v = Math.hypot(vx, vy) || 1;
+  const v = hyp(vx, vy) || 1;
   const dir = vx >= 0 ? 1 : -1;
   const rasante = Math.abs(vy) / v < 0.32;
   if (laser) {

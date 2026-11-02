@@ -1,3 +1,4 @@
+import { hyp } from './vec';
 /*
  * «Modo GORE» (opt-in, off by default): cartoon pixel blood for the mice.
  *
@@ -458,7 +459,7 @@ const pelajeIdx = (p: Pelaje) => Math.max(0, PELAJES.indexOf(p));
  * sprays all round) with an upward bias. `n` droplets (fewer when busy).
  */
 export function sangre(e: Gore, x: number, y: number, dx: number, dy: number, n: number, fuerza = 1, vida = 0): void {
-  const d = Math.hypot(dx, dy);
+  const d = hyp(dx, dy);
   const ux = d > 0 ? dx / d : 0, uy = d > 0 ? dy / d : 0;
   n = cuantos(e, n);
   for (let k = 0; k < n; k++) {
@@ -496,7 +497,7 @@ export function lluvia(e: Gore, x: number, y: number, vx: number, n: number, anc
 
 /** A burst close to the player: red drops splatter on the camera. */
 function cerca(e: Gore, x: number, y: number, fuerza: number) {
-  const d = Math.hypot(x - e.camX, y - e.camY);
+  const d = hyp(x - e.camX, y - e.camY);
   // Right through it: the plane's body gets splashed.
   if (d < 50) manchaAvion(e, Math.round(2 + fuerza * 3 * (1 - d / 50)));
   if (!e.camOn || e.camCd > 0) return;
@@ -654,7 +655,7 @@ function quitarArrastrado(e: Gore, i: number) {
 export function reventarArrastrados(e: Gore, x: number, y: number, r: number): void {
   for (let i = e.an - 1; i >= 0; i--) {
     const ax = e.ax[i], ay = e.suelo(ax);
-    if (Math.hypot(ax - x, ay - y) > r) continue;
+    if (hyp(ax - x, ay - y) > r) continue;
     const pelo = PELAJES[e.apelo[i]] ?? SOLDADO;
     quitarArrastrado(e, i);
     despedazar(e, ax, ay + 3, (ax - x) * 2, 60, pelo);

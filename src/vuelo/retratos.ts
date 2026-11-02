@@ -2,6 +2,7 @@ import { P } from '../game/dulce';
 import { planeSprite } from './dibujo';
 import type { Piloto } from './fisica-tipos';
 import { CASA } from './pilotos';
+import { hyp } from './vec';
 
 /*
  * Big pilot portraits for the character-select screen (Metal Slug style):
@@ -85,7 +86,7 @@ function line(g: G, x0: number, y0: number, x1: number, y1: number, c: string, w
 function tubo(g: G, pts: Pt[], r: number, c: string, dx = 0, dy = 0) {
   for (let i = 0; i + 1 < pts.length; i++) {
     const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
-    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay)));
+    const n = Math.max(1, Math.ceil(hyp(bx - ax, by - ay)));
     for (let k = 0; k <= n; k++) ell(g, ax + ((bx - ax) * k) / n + dx, ay + ((by - ay) * k) / n + dy, r, r, c);
   }
 }
@@ -421,7 +422,7 @@ function brazo(g: G, pts: Pt[], pelo: { k0: string; k1: string; k2: string; ink:
   });
   // Sheepskin cuff.
   const [ax, ay] = pts[pts.length - 2], [bx, by] = pts[pts.length - 1];
-  const l = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / l, uy = (by - ay) / l;
+  const l = hyp(bx - ax, by - ay), ux = (bx - ax) / l, uy = (by - ay) / l;
   const cx = bx - ux * 3, cy = by - uy * 3;
   capa(g, '#9a7656', (q) => tubo(q, [[cx - ux * 2, cy - uy * 2], [cx, cy]], 4.5, LANA.k1), (q) => pelaje(q, cx, cy, 5, 5, LANA.k0, 10, 5));
   // The paw.
@@ -897,6 +898,8 @@ function pintaAlmendrita(g: G, e: Estado) {
 
 /** Brown skin, black hair (Naxo's punk crest), Naxo's CESFAM scrubs, Ñelo's black hoodie, tattoo ink. */
 const PIEL: Tono = { k0: '#6a381a', k1: '#93562c', k2: '#b2703e', k3: '#cc8c58', ink: '#2e160a' };
+/** Naxo's skin: a lighter, warm tan, so his round face reads clearly on the card. */
+const PIEL_NAXO: Tono = { k0: '#a0623a', k1: '#c8854f', k2: '#e0a26c', k3: '#f2c08e', ink: '#4a2412' };
 const PELO = { k0: '#0e0a08', k1: '#221814', k2: '#3a2a22', k3: '#56402f', ink: '#060404' };
 const SCRUB: Tono = { k0: '#1f6a74', k1: '#2f949e', k2: '#56bcc2', k3: '#92dcdc', ink: '#0e3640' };
 const POLERON: Tono = { k0: '#0e0c12', k1: '#1e1c24', k2: '#302e3a', k3: '#4a4856', ink: '#040306' };
@@ -949,7 +952,7 @@ function enCamino(pts: Pt[], k: number): [number, number, number, number] {
   const L: number[] = [];
   let tot = 0;
   for (let i = 0; i + 1 < pts.length; i++) {
-    const l = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+    const l = hyp(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
     L.push(l);
     tot += l;
   }
@@ -1014,8 +1017,8 @@ type ManoH = 'puno' | 'pulgar' | 'abierta';
  * of it (1 = a long sleeve down to a cuff), then a hand at the end. `biceps`
  * bulges the upper arm upwards (Naxo flexing).
  */
-function brazoHumano(g: G, pts: Pt[], r: number, ropa: Tono, manga: number, mano: ManoH | null, opt: { tatuajes?: boolean; biceps?: number; k?: number } = {}) {
-  const F = PIEL, k = opt.k ?? 1, bi = opt.biceps ?? 0;
+function brazoHumano(g: G, pts: Pt[], r: number, ropa: Tono, manga: number, mano: ManoH | null, opt: { tatuajes?: boolean; biceps?: number; k?: number; piel?: Tono } = {}) {
+  const F = opt.piel ?? PIEL, k = opt.k ?? 1, bi = opt.biceps ?? 0;
   // A long sleeve leaves only the wrist bare.
   const piel = manga < 1 ? pts : tramo(pts, 0.88, 1, 2);
   capa(g, F.ink, (q) => {
@@ -1140,29 +1143,33 @@ function vendas(g: G, pts: Pt[], r: number) {
 
 /** Naxo's round face: full cheeks, a round jaw, ears; the broad nose on top. */
 function caraNaxo(g: G, HX: number, HY: number) {
-  const F = PIEL;
+  const F = PIEL_NAXO;
   capa(g, F.ink, (q) => {
-    // Nearly a circle, a touch wider at the full cheeks, with a round jaw.
-    ell(q, HX, HY + 1, 20, 20, F.k1);
-    ell(q, HX, HY + 8, 21, 13, F.k1);
-    for (const s of [-1, 1]) ell(q, HX + s * 21, HY, 3.5, 5.5, F.k1);
+    // A full moon: a round head, round chubby cheeks bulging out low, a soft round jaw.
+    ell(q, HX, HY + 2, 22, 21, F.k1);
+    ell(q, HX, HY + 9, 23, 14, F.k1);
+    for (const s of [-1, 1]) ell(q, HX + s * 15, HY + 10, 9, 8, F.k1);
+    for (const s of [-1, 1]) ell(q, HX + s * 23, HY + 1, 3.5, 5.5, F.k1);
   }, (q) => {
     R(q, 0, 0, S, S, F.k0);
-    ell(q, HX - 1, HY, 19, 19, F.k1);
-    ell(q, HX - 1, HY + 7, 20, 12, F.k1);
-    // Light on the forehead and on the left cheek's apple.
-    ell(q, HX - 7, HY - 7, 8, 5, F.k2);
-    R(q, HX - 10, HY - 9, 4, 1, F.k3);
-    ell(q, HX - 12, HY + 7, 5, 4, F.k2);
-    R(q, HX - 14, HY + 5, 2, 1, F.k3);
-    for (const s of [-1, 1]) ell(q, HX + s * 21, HY, 1.5, 3.5, F.k0);
-    // Warm, round cheeks.
-    R(q, HX - 16, HY + 9, 5, 2, '#b85a40');
-    R(q, HX + 11, HY + 9, 5, 2, '#b85a40');
-    // The chin's round bottom.
-    for (let i = -7; i <= 7; i++) R(q, HX + i, HY + 19 - Math.round((i * i) / 18), 1, 1, F.k0);
+    ell(q, HX - 1, HY + 1, 21, 20, F.k1);
+    ell(q, HX - 1, HY + 8, 22, 13, F.k1);
+    // Light on the forehead and on both round cheek apples (more on the left).
+    ell(q, HX - 6, HY - 8, 9, 5, F.k2);
+    R(q, HX - 10, HY - 10, 5, 1, F.k3);
+    ell(q, HX - 13, HY + 8, 7, 5, F.k2);
+    ell(q, HX + 12, HY + 8, 5, 4, F.k2);
+    R(q, HX - 16, HY + 5, 3, 1, F.k3);
+    R(q, HX + 11, HY + 5, 2, 1, F.k3);
+    for (const s of [-1, 1]) ell(q, HX + s * 23, HY + 1, 1.5, 3.5, F.k0);
+    // Rosy, round cheeks.
+    ell(q, HX - 15, HY + 11, 3.5, 2, '#e07a5c');
+    ell(q, HX + 13, HY + 11, 3.5, 2, '#d0684c');
+    // The chin's round bottom and a soft double chin.
+    for (let i = -9; i <= 9; i++) R(q, HX + i, HY + 21 - Math.round((i * i) / 22), 1, 1, F.k0);
+    for (let i = -5; i <= 5; i++) R(q, HX + i, HY + 18 - Math.round((i * i) / 14), 1, 1, F.k2);
   });
-  capa(g, '#5a2e14', (q) => ell(q, HX, HY + 6, 4.5, 3.5, F.k1), (q) => {
+  capa(g, '#7a3e1c', (q) => ell(q, HX, HY + 6, 4.5, 3.5, F.k1), (q) => {
     R(q, 0, 0, S, S, F.k1);
     ell(q, HX - 1, HY + 5, 2, 1.5, F.k2);
     R(q, HX - 3, HY + 8, 2, 1, F.k0);
@@ -1175,11 +1182,11 @@ function crestaNaxo(g: G, HX: number, HY: number, f: number) {
   const RAPADO = '#4e3222';
   // Buzzed sides: the skull's top half in a dark stubble tone.
   capa(g, null, (q) => {
-    ell(q, HX, HY - 6, 20, 14, RAPADO);
+    ell(q, HX, HY - 5, 22, 15, RAPADO);
     q.clearRect(0, HY - 9, S, S);
     // A fuzzy hairline, and short sideburns.
-    for (let x = -17; x <= 17; x += 2) R(q, HX + x, HY - 9, 1, 1, RAPADO);
-    for (const s of [-1, 1]) R(q, HX + s * 18 - (s < 0 ? 0 : 2), HY - 9, 2, 6, RAPADO);
+    for (let x = -19; x <= 19; x += 2) R(q, HX + x, HY - 9, 1, 1, RAPADO);
+    for (const s of [-1, 1]) R(q, HX + s * 20 - (s < 0 ? 0 : 2), HY - 9, 2, 6, RAPADO);
   }, (q) => {
     R(q, 0, 0, S, S, RAPADO);
     for (let i = 0; i < 40; i++) R(q, HX - 19 + Math.floor(hash(i * 3 + 11) * 38), HY - 20 + Math.floor(hash(i * 3 + 12) * 12), 1, 1, i % 3 ? '#3a2418' : '#6a4630');
@@ -1207,7 +1214,7 @@ function crestaNaxo(g: G, HX: number, HY: number, f: number) {
 }
 
 function pintaNaxo(g: G, e: Estado) {
-  const HX = 48 + e.hx, HY = 42 + e.hy, F = PIEL, T = SCRUB, top = 66 + e.by;
+  const HX = 48 + e.hx, HY = 42 + e.hy, F = PIEL_NAXO, T = SCRUB, top = 66 + e.by;
   // Wide shoulders, narrow waist: a luchador's V.
   const wh = 35, wc = 21;
   // Thick neck and big traps sloping into the shoulders.
@@ -1223,7 +1230,7 @@ function pintaNaxo(g: G, e: Estado) {
   // flexing, or one taped fist up to the crowd.
   const lado = (s: 1 | -1, pts: Pt[], mano: ManoH | null, bi = 0) => {
     const p = pts.map(([x, y]) => [48 + s * (x - 48), y] as Pt);
-    brazoHumano(g, p, 8, T, 0, mano, { tatuajes: true, biceps: bi, k: 1.25 });
+    brazoHumano(g, p, 8, T, 0, mano, { tatuajes: true, biceps: bi, k: 1.25, piel: PIEL_NAXO });
     if (mano) vendas(g, p, 7);
   };
   for (const s of [-1, 1] as const) {
@@ -1300,7 +1307,7 @@ function pintaNaxo(g: G, e: Estado) {
   caraNaxo(g, HX, HY);
   for (let i = 0; i < 30; i++) {
     const a = Math.PI * (0.12 + 0.76 * hash(i * 5 + 3)), d = 0.78 + 0.22 * hash(i * 5 + 4);
-    R(g, HX + Math.cos(a) * 18 * d, HY + 9 + Math.sin(a) * 11 * d, 1, 1, '#6a3e22');
+    R(g, HX + Math.cos(a) * 20 * d, HY + 10 + Math.sin(a) * 12 * d, 1, 1, '#8a5a3a');
   }
   crestaNaxo(g, HX, HY, e.bufanda);
   // Thick eyebrows over the glasses.
@@ -1327,7 +1334,7 @@ function pintaNaxo(g: G, e: Estado) {
   });
   // The round dark glasses on a thin wire.
   const gl = e.bufanda % 2;
-  for (const s of [-1, 1]) line(g, HX + s * 14, HY - 2, HX + s * 19, HY - 1, '#b0a080');
+  for (const s of [-1, 1]) line(g, HX + s * 14, HY - 2, HX + s * 21, HY - 1, '#b0a080');
   R(g, HX - 2, HY - 3, 4, 1, '#b0a080');
   for (const s of [-1, 1]) {
     const x = HX + s * 8, y = HY - 1;

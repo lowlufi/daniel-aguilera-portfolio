@@ -78,6 +78,7 @@
 import { GRAVEDAD, pasoMisil, probBengala, solucionTiro, type OpcionesMisil } from './fisica-armas';
 import { densidad } from './fisica-vuelo';
 import type { Misil, Movil, Suelo, Vec } from './fisica-tipos';
+import { hyp } from './vec';
 
 const G = GRAVEDAD;
 const GRAD = Math.PI / 180;
@@ -1113,7 +1114,7 @@ function dividir(m: MisilEnemigo, objetivo: Movil | null): MisilEnemigo[] {
     const sol = solucionTiro(m, vTipica(opsDe('perdigon', m.nivel)), objetivo, false);
     base = sol ? Math.atan2(sol.vy, sol.vx) : Math.atan2(fin(objetivo.y) - m.y, fin(objetivo.x) - m.x);
   }
-  const sp = Math.hypot(m.vx, m.vy);
+  const sp = hyp(m.vx, m.vy);
   const abanico = 70 * GRAD;
   const out: MisilEnemigo[] = [];
   for (let i = 0; i < n; i++) {
@@ -1192,7 +1193,7 @@ function dividirEnredadera(m: MisilEnemigo, objetivo: Movil | null): MisilEnemig
   const e = progreso(m.nivel);
   const n = 3 + (e >= 0.6 ? 1 : 0);
   const base = objetivo ? Math.atan2(fin(objetivo.y) - m.y, fin(objetivo.x) - m.x) : Math.atan2(m.vy, m.vx);
-  const sp = Math.hypot(m.vx, m.vy);
+  const sp = hyp(m.vx, m.vy);
   const out: MisilEnemigo[] = [];
   for (let i = 0; i < n; i++) {
     const a = base + (i / (n - 1) - 0.5) * 75 * GRAD;
@@ -1219,7 +1220,7 @@ function bolaDe(m: MisilEnemigo, ob: Movil): MisilEnemigo {
 
 /** Gira la velocidad por una aceleración lateral `a` (px/s²) durante h (conserva la rapidez). */
 function empujeLateral(m: Misil, a: number, h: number) {
-  const sp = Math.hypot(m.vx, m.vy);
+  const sp = hyp(m.vx, m.vy);
   if (sp < 5) return;
   const d = (a / sp) * h;
   const c = Math.cos(d), s = Math.sin(d);
@@ -1244,12 +1245,12 @@ const RAMPA: Partial<Record<TipoMisil, number>> = {
 function rampa(m: MisilEnemigo, ob: Movil, o: Required<OpcionesMisil>, h: number) {
   const w = RAMPA[m.tipo] ?? 0;
   const rx = ob.x - m.x, ry = ob.y - m.y;
-  const sp = Math.hypot(m.vx, m.vy);
+  const sp = hyp(m.vx, m.vy);
   if (sp < 1 || rx * rx + ry * ry < 1) return;
   // a dónde apuntar: hacia el punto de intercepción aproximado, pero sin
   // alejarse más de medio cono de la línea de mira (al soltar la rampa el
   // buscador tiene que seguir viendo al avión)
-  const tgo = Math.hypot(rx, ry) / Math.max(vTipica(o) * 0.9, 1);
+  const tgo = hyp(rx, ry) / Math.max(vTipica(o) * 0.9, 1);
   const ax = rx + ob.vx * tgo, ay = ry + ob.vy * tgo;
   const los = Math.atan2(ry, rx);
   let adelanto = Math.atan2(ay, ax) - los;
@@ -1291,7 +1292,7 @@ const brilloBlanco = (v: number) =>
 
 /** Comprueba si la línea de mira gira más rápido de lo que el buscador puede seguir. */
 function seguir(m: MisilEnemigo, ob: Movil, h: number) {
-  const lim = limiteSeguimiento(m) * brilloBlanco(Math.hypot(ob.vx, ob.vy));
+  const lim = limiteSeguimiento(m) * brilloBlanco(hyp(ob.vx, ob.vy));
   if (!(lim > 0)) return;
   const rx = ob.x - m.x, ry = ob.y - m.y;
   const r2 = rx * rx + ry * ry;
@@ -1398,17 +1399,17 @@ export function paso(
     if (!enMotor) {
       m.apagado += h;
       // sin energía para maniobrar: el buscador se rinde
-      if (m.guiado && Math.hypot(m.vx, m.vy) < ficha.vMinGuia * local.vMax) m.guiado = false;
+      if (m.guiado && hyp(m.vx, m.vy) < ficha.vMinGuia * local.vMax) m.guiado = false;
     }
     if (res === 'suelo') return { estado: 'suelo' };
     // la palmera no persigue (busca altura) y la fugaz todavía no mira mientras sube
     if (m.guiado && ob && m.t > 0.5 && !alzado) seguir(m, ob, h);
     const motor = m.combustible > 0;
-    const d = ob ? Math.hypot(ob.x - m.x, ob.y - alzado - m.y) : Infinity;
+    const d = ob ? hyp(ob.x - m.x, ob.y - alzado - m.y) : Infinity;
 
     if (motor && m.t < RAMPA_T && ob && RAMPA[m.tipo]) rampa(m, ob, o, h);
     // las maniobras propias crecen con la velocidad (aletas) y tras salir de la rampa
-    const sp = Math.hypot(m.vx, m.vy);
+    const sp = hyp(m.vx, m.vy);
     const aletas = Math.min(1, (sp / (0.7 * vTipica(o))) ** 2);
     if ((m.tipo === 'zigzag' || m.tipo === 'serpiente') && motor && m.guiado) {
       // serpentea tras la rampa, nunca pegado al suelo, y se endereza en los
@@ -1480,7 +1481,7 @@ export function paso(
           m.cuenta = 1;
           ob.y -= alzado;
           alzado = 0;
-          const v = Math.max(140, Math.hypot(m.vx, m.vy) * 0.6);
+          const v = Math.max(140, hyp(m.vx, m.vy) * 0.6);
           const a = Math.atan2(ob.y - m.y, ob.x - m.x);
           m.vx = Math.cos(a) * v;
           m.vy = Math.sin(a) * v;
@@ -1546,7 +1547,7 @@ function minRelativo(ax0: number, ay0: number, ax1: number, ay1: number, bx0: nu
   const qx = ax1 - bx1 - px, qy = ay1 - by1 - py;
   const qq = qx * qx + qy * qy;
   const s = qq > 1e-9 ? clamp(-(px * qx + py * qy) / qq, 0, 1) : 0;
-  return Math.hypot(px + qx * s, py + qy * s);
+  return hyp(px + qx * s, py + qy * s);
 }
 
 /**
@@ -1632,7 +1633,7 @@ export function probEngano(m: MisilEnemigo, bengala: Vec, avion: Vec): number {
   const av = avion as Vec & { vx?: number; vy?: number };
   const avx = fin(av.vx ?? 0), avy = fin(av.vy ?? 0);
   const rx = fin(avion.x) - m.x, ry = fin(avion.y) - m.y;
-  const r = Math.max(1, Math.hypot(rx, ry));
+  const r = Math.max(1, hyp(rx, ry));
   // A missile already closing on the plane sees the flare blossom right next to it:
   // within ~500 px it counts as in the seeker's view even off the exact cone.
   const enCono = probBengala(m, bengala, avion, opsDe(m.tipo, m.nivel).cono) / 0.9; // 0…1
@@ -1643,7 +1644,7 @@ export function probEngano(m: MisilEnemigo, bengala: Vec, avion: Vec): number {
   const tgo = vc > 1 ? r / vc : 99;
   // Mejor con el misil encima, pero soltarla antes también sirve (piso 0,35).
   const fT = tgo < 0.15 ? 0.45 : tgo <= 0.35 ? lerp(0.6, 1, (tgo - 0.15) / 0.2) : tgo <= 1.2 ? 1 : clamp(1 - (tgo - 1.2) / 2.5, 0.6, 1);
-  const va = Math.hypot(avx, avy);
+  const va = hyp(avx, avy);
   const lado = va > 1 ? Math.abs(avx * ry - avy * rx) / (va * r) : 0.5; // |sen| del ángulo vel-avión / línea de mira
   const fA = 0.8 + 0.2 * lado;
   const fN = lerp(1, 0.85, progreso(m.nivel));

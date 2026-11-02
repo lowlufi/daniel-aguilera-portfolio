@@ -5,6 +5,7 @@ import { dificultad, VEL_BALIN, VEL_COHETE, type Disparo, type TipoAereo } from 
 import type { TipoMisil } from './misiles';
 import type { Vista } from './ia';
 import { anchoVista } from './lienzo';
+import { hyp } from './vec';
 
 /*
  * JEFES AÉREOS (bosses), both crewed by mice:
@@ -355,7 +356,7 @@ function dentroCuerpo(j: Jefe, u: number, v: number, m: number) {
   const a = (u / (b.rx + m)) ** 2 + ((v - b.cv) / (b.ry + m)) ** 2 <= 1;
   if (a) return true;
   // The saucer's dome and the zeppelin's gondola are part of the body too.
-  if (j.tipo === 'nodriza') return Math.hypot(u, v + 24) < 30 + m;
+  if (j.tipo === 'nodriza') return hyp(u, v + 24) < 30 + m;
   return u > -24 - m && u < 40 + m && v > 30 - m && v < 54 + m;
 }
 
@@ -381,16 +382,16 @@ export function radioColision(j: Jefe): number {
 /** True if a point (with margin m, e.g. a missile's fuse or a blast radius) touches the boss. */
 export function tocado(j: Jefe, x: number, y: number, m = 3): boolean {
   if (j.muerto || j.muriendo >= 0) return false;
-  if (Math.hypot(x - j.x, y - j.y) > radioColision(j) + m + 20) return false;
+  if (hyp(x - j.x, y - j.y) > radioColision(j) + m + 20) return false;
   const { u, v } = aLocal(j, fin(x), fin(y));
   if (dentroCuerpo(j, u, v, m)) return true;
-  for (const p of j.partes) if (p.viva && p.clase !== 'casco' && Math.hypot(u - p.dx, v - p.dy) < p.r + m) return true;
+  for (const p of j.partes) if (p.viva && p.clase !== 'casco' && hyp(u - p.dx, v - p.dy) < p.r + m) return true;
   return false;
 }
 /** The plane (radius r) rams the body. */
 export function choque(j: Jefe, x: number, y: number, r: number): boolean {
   if (j.muerto) return false;
-  if (Math.hypot(x - j.x, y - j.y) > radioColision(j) + r + 20) return false;
+  if (hyp(x - j.x, y - j.y) > radioColision(j) + r + 20) return false;
   const { u, v } = aLocal(j, fin(x), fin(y));
   return dentroCuerpo(j, u, v, r * 0.6);
 }
@@ -406,7 +407,7 @@ function actualizarVulnerables(j: Jefe) {
 
 function herir(j: Jefe, u: number, v: number, peso: number) {
   for (const h of j.heridas) {
-    if (Math.hypot(h.u - u, h.v - v) < 8) {
+    if (hyp(h.u - u, h.v - v) < 8) {
       h.s = Math.min(4, h.s + peso);
       return;
     }
@@ -432,7 +433,7 @@ export function golpear(j: Jefe, x: number, y: number, danio: number): Resultado
   let md = Infinity;
   for (const p of j.partes) {
     if (!p.viva || p.clase === 'casco') continue;
-    const dd = Math.hypot(u - p.dx, v - p.dy) - p.r;
+    const dd = hyp(u - p.dx, v - p.dy) - p.r;
     if (dd < 6 && dd < md) {
       md = dd;
       mejor = p;
@@ -443,7 +444,7 @@ export function golpear(j: Jefe, x: number, y: number, danio: number): Resultado
   if (!mejor) {
     for (const p of j.partes) {
       if (!p.viva || !p.vulnerable || p.clase === 'casco') continue;
-      const dd = Math.hypot(u - p.dx, v - p.dy) - p.r;
+      const dd = hyp(u - p.dx, v - p.dy) - p.r;
       if (dd < (j.tipo === 'nodriza' ? Infinity : 50) && dd < md) {
         md = dd;
         mejor = p;
@@ -636,13 +637,13 @@ export function paso(j: Jefe, vista: Vista, dt: number, escoltasVivas = 0, cazas
 
 function seguir(j: Jefe, tx: number, ty: number, vMax: number, acel: number, dt: number) {
   let wx = (tx - j.x) * 0.8, wy = (ty - j.y) * 0.8;
-  const m = Math.hypot(wx, wy);
+  const m = hyp(wx, wy);
   if (m > vMax) {
     wx *= vMax / m;
     wy *= vMax / m;
   }
   let ax = wx - j.vx, ay = wy - j.vy;
-  const a = Math.hypot(ax, ay);
+  const a = hyp(ax, ay);
   const lim = acel * dt;
   if (a > lim) {
     ax *= lim / a;
@@ -684,14 +685,14 @@ function pasoDirigible(j: Jefe, vista: Vista, dt: number, escoltas: number): Res
   if (furia) j.hundir = Math.min(260, j.hundir + dt * 7);
   const tx = av.x + lado * 165;
   const ty = clamp(av.y + 55 - j.hundir, ZONA.dirigible[0], ZONA.dirigible[1]);
-  const lejos = Math.hypot(tx - j.x, ty - j.y) > 430;
+  const lejos = hyp(tx - j.x, ty - j.y) > 430;
   seguir(j, tx, ty + Math.sin(j.t * 0.6) * 10, lejos ? 150 : 40 * fv, lejos ? 90 : 26 * fv, dt);
   if (furia) j.vy -= 4 * dt;
   const angT = clamp(-j.vy / 260, -0.05, 0.05) + (furia ? -0.13 * j.mira : -0.02 * (2 - helices) * j.mira);
   j.ang += (angT - j.ang) * Math.min(1, dt * 1.2);
   if (!av.vivo) return res;
 
-  const dist = Math.hypot(av.x - j.x, av.y - j.y);
+  const dist = hyp(av.x - j.x, av.y - j.y);
 
   // Gondola hatch: the captain opens it to shout (a window to hit him).
   if (vivas(j, 'torreta').length && !furia) {
@@ -726,7 +727,7 @@ function pasoDirigible(j: Jefe, vista: Vista, dt: number, escoltas: number): Res
         p.rafaga = furia ? 4 : 3;
         p.rafT = 0;
       }
-    } else if (p.cd <= 0 && Math.hypot(dx, dy) < 340) {
+    } else if (p.cd <= 0 && hyp(dx, dy) < 340) {
       p.aviso = 0.5;
       p.cd = lerp(3.6, 2.2, k) * (furia ? 0.7 : 1) + azar(j) * 0.8;
     }
@@ -790,7 +791,7 @@ function aSegmento(px: number, py: number, x0: number, y0: number, ang: number, 
   const ux = Math.cos(ang), uy = Math.sin(ang);
   const s = clamp((px - x0) * ux + (py - y0) * uy, 0, L);
   const cx = x0 + ux * s, cy = y0 + uy * s;
-  return { d: Math.hypot(px - cx, py - cy), x: cx, y: cy };
+  return { d: hyp(px - cx, py - cy), x: cx, y: cy };
 }
 
 /** Where a cannon's beam starts (the muzzle), world. */
@@ -818,7 +819,7 @@ function pasoNodriza(j: Jefe, vista: Vista, dt: number, escoltas: number): Resul
   // Hover above the plane, sliding side to side.
   const tx = av.x + Math.sin(j.t * 0.35) * 110;
   const ty = clamp(av.y + 150, ZONA.nodriza[0] + 30, ZONA.nodriza[1]);
-  const lejos = Math.hypot(tx - j.x, ty - j.y) > 450;
+  const lejos = hyp(tx - j.x, ty - j.y) > 450;
   const tr = j.tractor;
   const quieta = tr.modo === 2 ? 0.5 : 1;
   seguir(j, tx, ty + Math.sin(j.t * 1.3) * 6, (lejos ? 190 : 70) * quieta, lejos ? 160 : 60, dt);
@@ -909,7 +910,7 @@ function pasoNodriza(j: Jefe, vista: Vista, dt: number, escoltas: number): Resul
   if (em.viva) {
     const w = posParte(j, em);
     const dx = av.x - w.x, dy = av.y - w.y;
-    const dist = Math.hypot(dx, dy);
+    const dist = hyp(dx, dy);
     const angAv = Math.atan2(dy, dx);
     if (tr.modo === 0 && j.fase >= 2 && tr.cd <= 0 && dist < LARGO_TRACTOR - 30 && dy < -50 && ocupados === 0) {
       tr.modo = 1;
@@ -2248,7 +2249,7 @@ function lanzarFlak(j: Jefe, w: { x: number; y: number }, av: Vista['avion'], k:
   const lead = lerp(0.5, 0.8, k);
   let tx = av.x, ty = av.y;
   for (let i = 0; i < 3; i++) {
-    const T = Math.hypot(tx - w.x, ty - w.y) / VEL_FLAK;
+    const T = hyp(tx - w.x, ty - w.y) / VEL_FLAK;
     tx = av.x + av.vx * T * lead;
     ty = av.y + av.vy * T * lead;
   }
@@ -2256,7 +2257,7 @@ function lanzarFlak(j: Jefe, w: { x: number; y: number }, av: Vista['avion'], k:
   const a = azar(j) * Math.PI * 2, r = err * (0.45 + 0.55 * azar(j));
   tx += Math.cos(a) * r;
   ty += Math.sin(a) * r;
-  const d = Math.hypot(tx - w.x, ty - w.y);
+  const d = hyp(tx - w.x, ty - w.y);
   const ang = Math.atan2(ty - w.y, tx - w.x);
   j.granadas.push({ x: w.x + Math.cos(ang) * 9, y: w.y + Math.sin(ang) * 9, vx: Math.cos(ang) * VEL_FLAK, vy: Math.sin(ang) * VEL_FLAK, fuse: clamp(d / VEL_FLAK, 0.25, 2.2) });
 }
@@ -2291,7 +2292,7 @@ function pasoZepelin(j: Jefe, vista: Vista, dt: number, cazas: number): Resultad
   const [lo, hi] = ZONA.zepelin;
   const tx = av.x + lado * 210;
   const ty = clamp(av.y + 90 - j.hundir, lo - 100, hi);
-  const lejos = Math.hypot(tx - j.x, ty - j.y) > 480;
+  const lejos = hyp(tx - j.x, ty - j.y) > 480;
   seguir(j, tx, ty + Math.sin(j.t * 0.4) * 12, lejos ? 120 : 34 * fv, lejos ? 60 : 20 * fv, dt);
   const angT = clamp(-j.vy / 300, -0.04, 0.04) - sesgo * j.mira + (furia ? -0.1 * j.mira : 0) + Math.sin(j.t * 0.3) * 0.01;
   j.ang += (angT - j.ang) * Math.min(1, dt * 0.8);
@@ -2306,7 +2307,7 @@ function pasoZepelin(j: Jefe, vista: Vista, dt: number, cazas: number): Resultad
     j.bombasPend = 0;
     return res;
   }
-  const dist = Math.hypot(av.x - j.x, av.y - j.y);
+  const dist = hyp(av.x - j.x, av.y - j.y);
 
   // The window: Margarita leans out to insult you (the car is open meanwhile).
   if (flakVivos(j) && !furia) {
@@ -2329,7 +2330,7 @@ function pasoZepelin(j: Jefe, vista: Vista, dt: number, cazas: number): Resultad
   for (const p of vivas(j, 'reflector')) {
     const w = posParte(j, p);
     const dx = av.x - w.x, dy = av.y - w.y;
-    const d = Math.hypot(dx, dy);
+    const d = hyp(dx, dy);
     const aAv = Math.atan2(dy, dx);
     const proa = p.dx > 0;
     // Allowed arc, as an angle from straight down (+ = towards world +x).
@@ -2387,7 +2388,7 @@ function pasoZepelin(j: Jefe, vista: Vista, dt: number, cazas: number): Resultad
         p.rafaga = ametralladora ? (furia ? 5 : 4) : furia ? 3 : 2;
         p.rafT = 0;
       }
-    } else if (p.cd <= 0 && Math.hypot(dx, dy) < (ametralladora ? 330 : ALCANCE_FLAK) && (ametralladora || j.patronCd <= 0)) {
+    } else if (p.cd <= 0 && hyp(dx, dy) < (ametralladora ? 330 : ALCANCE_FLAK) && (ametralladora || j.patronCd <= 0)) {
       // Flak guns take turns (one salvo every ~2 s at most): readable, not a wall.
       if (!ametralladora) j.patronCd = lerp(2.3, 1.8, k) * (furia ? 0.8 : 1);
       p.aviso = 0.55;
@@ -2456,13 +2457,13 @@ function proyectilesZepelin(j: Jefe, vista: Vista, dt: number, res: ResultadoJef
     q.x += q.vx * dt;
     q.y += q.vy * dt;
     q.fuse -= dt;
-    const contacto = av.vivo && Math.hypot(av.x - q.x, av.y - q.y) < rAv + 3;
+    const contacto = av.vivo && hyp(av.x - q.x, av.y - q.y) < rAv + 3;
     if (q.fuse > 0 && !contacto && q.y > fin(vista.suelo(q.x)) + 4) continue;
     j.granadas.splice(i, 1);
     if (j.nubes.length >= 16) j.nubes.shift();
     j.nubes.push({ x: q.x, y: q.y, t: 0, sem: azar(j) });
     j.cola.push({ flak: { x: q.x, y: q.y } });
-    if (av.vivo && Math.hypot(av.x - q.x, av.y - q.y) < RADIO_FLAK + rAv) pega(av.x, av.y);
+    if (av.vivo && hyp(av.x - q.x, av.y - q.y) < RADIO_FLAK + rAv) pega(av.x, av.y);
   }
   for (let i = j.nubes.length - 1; i >= 0; i--) {
     const n = j.nubes[i];
@@ -2477,7 +2478,7 @@ function proyectilesZepelin(j: Jefe, vista: Vista, dt: number, res: ResultadoJef
     b.x += b.vx * dt;
     b.y += b.vy * dt;
     b.t += dt;
-    if (av.vivo && Math.hypot(av.x - b.x, av.y - b.y) < rAv + 4) {
+    if (av.vivo && hyp(av.x - b.x, av.y - b.y) < rAv + 4) {
       j.cola.push({ explosion: { x: b.x, y: b.y, energia: 2 } });
       pega(b.x, b.y);
       j.bombas.splice(i, 1);
@@ -2486,7 +2487,7 @@ function proyectilesZepelin(j: Jefe, vista: Vista, dt: number, res: ResultadoJef
     const s = fin(vista.suelo(b.x));
     if (b.y <= s + 2) {
       j.cola.push({ explosion: { x: b.x, y: s + 2, energia: 3.5 } });
-      if (av.vivo && Math.hypot(av.x - b.x, av.y - s) < 40 + rAv) pega(av.x, av.y);
+      if (av.vivo && hyp(av.x - b.x, av.y - s) < 40 + rAv) pega(av.x, av.y);
       j.bombas.splice(i, 1);
     } else if (b.t > 12) j.bombas.splice(i, 1);
   }
@@ -3005,7 +3006,7 @@ function hacesZepelin(g: Ctx, j: Jefe, x0: number, y0: number, t: number) {
       haz(g, H.nucleo, ox, oy, a, ALCANCE_FOCO * 1.12, 1, 0.75 * vibra);
       if (j.focoX !== undefined && j.focoY !== undefined) {
         const px = x0 + (j.focoX - j.x), py = y0 - (j.focoY - j.y);
-        const dd = Math.hypot(px - ox, py - oy);
+        const dd = hyp(px - ox, py - oy);
         if (dd < ALCANCE_FOCO * 1.1 && Math.abs(envolver(Math.atan2(py - oy, px - ox) - a)) < HAZ * 1.6) {
           const r = 28 + (parpadeo(t, 6) ? 3 : 0);
           g.globalCompositeOperation = 'lighter';
@@ -3073,7 +3074,7 @@ function proyectilesDib(g: Ctx, j: Jefe, x0: number, y0: number, t: number) {
   }
   for (const q of j.granadas) {
     const x = sx(q.x), y = sy(q.y);
-    const n = Math.hypot(q.vx, q.vy) || 1;
+    const n = hyp(q.vx, q.vy) || 1;
     R(g, x - (q.vx / n) * 4, y + (q.vy / n) * 4, 1, 1, P.gold);
     R(g, x - 1, y - 1, 3, 3, '#3a2a4a');
     R(g, x, y, 1, 1, q.fuse < 0.25 && parpadeo(t, 16) ? P.red : P.metal);

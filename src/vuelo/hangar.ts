@@ -873,6 +873,18 @@ export const HANGAR: PlaneSpec[] = [
   },
 ];
 
+/*
+ * Every shot counts: whatever the plane, it carries one missile, one bomb and
+ * one flare, and each reloads slowly on its own (crates and the «munición»
+ * upgrade add slots, up to three). Firing is a choice, not a spray.
+ */
+for (const p of HANGAR) {
+  p.rack = 1;
+  p.bombRack = 1;
+  p.flareRack = 1;
+  p.reload = Math.round(p.reload * 1.8 * 100) / 100;
+}
+
 export const especDe = (id: ModeloAvion): PlaneSpec => HANGAR.find((p) => p.id === id) ?? HANGAR[1];
 
 

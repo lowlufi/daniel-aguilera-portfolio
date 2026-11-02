@@ -2,6 +2,7 @@ import * as D from '../game/dulce';
 import { P } from '../game/dulce';
 import { DECO_H, DIRT, R, paintPantry } from './dibujo';
 import { escribir } from './fondo';
+import { hyp } from './vec';
 
 /*
  * The ocean map's foreground: the sea strip (island, water body, seabed),
@@ -656,7 +657,7 @@ function grillaASprite(cols: (string | null)[], W: number, H: number, rim: strin
 /** Rotates a pixel sprite by `ang` with nearest-neighbour sampling (crisp, no smoothing), centred in a square. */
 function rotarPx(src: Cv, ang: number): Cv {
   const W = src.width, H = src.height;
-  const S = Math.ceil(Math.hypot(W, H)) + 2;
+  const S = Math.ceil(hyp(W, H)) + 2;
   const sd = src.getContext('2d')!.getImageData(0, 0, W, H).data;
   const [c, g] = lienzo(S, S);
   const out = g.createImageData(S, S);

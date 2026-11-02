@@ -37,6 +37,8 @@ export function forzar2D(v: boolean): void {
 
 let destino: CanvasRenderingContext2D | null = null;
 let ta = 1, td = 1, te = 0, tf = 0, alfaBase = 1;
+/** Sumando luz (`lighter`): la suma no depende del orden, así que juntarla da lo mismo. */
+let aditivo = false;
 
 function iniciar(): boolean {
   if (typeof document === 'undefined') return false;
@@ -92,9 +94,10 @@ function iniciar(): boolean {
 
 /**
  * Empieza a juntar lo que se dibuja sobre `g` (con su transformación y su
- * alfa de ahora). false: no hay WebGL; se dibuja directo.
+ * alfa de ahora). false: no hay WebGL; se dibuja directo. `suma`: luces que
+ * se suman (como `globalCompositeOperation = 'lighter'`).
  */
-export function empezar(g: CanvasRenderingContext2D): boolean {
+export function empezar(g: CanvasRenderingContext2D, suma = false): boolean {
   if (solo2D) return false;
   if (falla || (!gl && !iniciar())) {
     falla = true;
@@ -106,6 +109,7 @@ export function empezar(g: CanvasRenderingContext2D): boolean {
   te = m.e;
   tf = m.f;
   alfaBase = g.globalAlpha;
+  aditivo = suma;
   destino = g;
   nq = 0;
   tramoPag.length = tramoDesde.length = 0;
@@ -180,6 +184,13 @@ function rgb(c: string): [number, number, number] {
   return v;
 }
 
+/** El sprite `s` estirado a `w`×`h` con su esquina en (x, y) (como drawImage con tamaño). */
+export function spriteEsc(s: Hueco, x: number, y: number, w: number, h: number, alfa: number): void {
+  const a = alfa * alfaBase;
+  if (a <= 0) return;
+  quad(s.p, x, y, w, h, s.x / HOJA, s.y / HOJA, (s.x + s.w) / HOJA, (s.y + s.h) / HOJA, a, a, a, a);
+}
+
 /** Un rectángulo lleno de color `color` (hex), como fillRect, con alfa `alfa`. */
 export function rect(x: number, y: number, w: number, h: number, color: string, alfa: number): void {
   const a = alfa * alfaBase;
@@ -208,6 +219,8 @@ function pintar() {
     lienzo.height = H;
   }
   gl.viewport(0, 0, W, H);
+  if (aditivo) gl.blendFunc(gl.ONE, gl.ONE);
+  else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.uniform2f(uTam, W, H);
   gl.clear(gl.COLOR_BUFFER_BIT);
   // Las hojas que cambiaron (sprites nuevos) se suben otra vez.
@@ -234,7 +247,7 @@ function pintar() {
   g.save();
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalAlpha = 1;
-  g.globalCompositeOperation = 'source-over';
+  g.globalCompositeOperation = aditivo ? 'lighter' : 'source-over';
   g.drawImage(lienzo, 0, 0);
   g.restore();
 }

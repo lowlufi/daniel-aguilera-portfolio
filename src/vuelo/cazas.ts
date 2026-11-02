@@ -35,6 +35,7 @@ import { lineaLibre } from './ia';
 import { P } from '../game/dulce';
 import type { Avion, ModeloAvion, Movil } from './fisica-tipos';
 import { PILOTOS } from './pilotos';
+import { hyp } from './vec';
 
 type Ctx = CanvasRenderingContext2D;
 type Suelo = (x: number) => number;
@@ -185,8 +186,8 @@ function vivos(c: Caza): Caza[] {
 function solucion(a: Avion, j: Movil): { ang: number; t: number } | null {
   const ox = a.x + Math.cos(a.rumbo) * 9, oy = a.y + Math.sin(a.rumbo) * 9;
   const rx = j.x - ox, ry = j.y - oy, vx = j.vx - a.vx, vy = j.vy - a.vy;
-  let t = Math.hypot(rx, ry) / VEL_BALA;
-  for (let i = 0; i < 4; i++) t = Math.hypot(rx + vx * t, ry + vy * t + 0.5 * G * t * t) / VEL_BALA;
+  let t = hyp(rx, ry) / VEL_BALA;
+  for (let i = 0; i < 4; i++) t = hyp(rx + vx * t, ry + vy * t + 0.5 * G * t * t) / VEL_BALA;
   if (!(t < 1.1)) return null;
   return { ang: Math.atan2(ry + vy * t + 0.5 * G * t * t, rx + vx * t), t };
 }
@@ -197,7 +198,7 @@ function misilCercano(a: Avion, misiles?: readonly Amenaza[]): { ttg: number; an
   let best: { ttg: number; ang: number; d: number } | null = null;
   for (const m of misiles) {
     const rx = a.x - m.x, ry = a.y - m.y;
-    const d = Math.hypot(rx, ry);
+    const d = hyp(rx, ry);
     if (!(d > 1) || d > 360) continue;
     const cierre = -(rx * (a.vx - m.vx) + ry * (a.vy - m.vy)) / d;
     if (cierre < 25) continue;
@@ -250,12 +251,12 @@ export function paso(
 
   const dx = jugador.x - a.x, dy = jugador.y - a.y;
   // Where the two will be in a moment: at merge speeds the break has to start early.
-  const dFut = Math.hypot(dx + (jugador.vx - a.vx) * 0.6, dy + (jugador.vy - a.vy) * 0.6);
-  const d = Math.hypot(dx, dy) || 1;
+  const dFut = hyp(dx + (jugador.vx - a.vx) * 0.6, dy + (jugador.vy - a.vy) * 0.6);
+  const d = hyp(dx, dy) || 1;
   const los = Math.atan2(dy, dx);
-  const V = Math.hypot(a.vx, a.vy);
+  const V = hyp(a.vx, a.vy);
   const hdg = V > 5 ? Math.atan2(a.vy, a.vx) : a.rumbo;
-  const pV = Math.hypot(jugador.vx, jugador.vy);
+  const pV = hyp(jugador.vx, jugador.vy);
   const pHdg = pV > 5 ? Math.atan2(jugador.vy, jugador.vx) : fin(jr.rumbo ?? 0);
   const pNose = Number.isFinite(jr.rumbo) ? (jr.rumbo as number) : pHdg;
   /** Target off our flight path (0 = dead ahead). */
@@ -292,7 +293,7 @@ export function paso(
     const sobrepaso = ata > 1.75 && d < 190;
     // Too close for a real fighter pilot: break off and open the range before coming back.
     const muyCerca = (d < DIST_MIN && cierre > -20) || dFut < DIST_MIN;
-    const liderEnganchado = lider && Math.hypot(lider.a.x - jugador.x, lider.a.y - jugador.y) < 460 && ['ataque', 'reversa', 'yoyo'].includes(lider.modo);
+    const liderEnganchado = lider && hyp(lider.a.x - jugador.x, lider.a.y - jugador.y) < 460 && ['ataque', 'reversa', 'yoyo'].includes(lider.modo);
     if (!vivo) poner(c, 'retirada', 1);
     else if (amenaza && amenaza.ttg < lerp(0.9, 1.8, h)) poner(c, 'evasion', 0.7);
     else if (c.modo === 'evasion' && c.modoT > 0) {
@@ -416,7 +417,7 @@ export function paso(
       ty = clamp(ty, fin(suelo(tx)) + 120, techo - 120);
       th = Math.atan2(ty - a.y, tx - a.x);
       gas = 1;
-      if (Math.hypot(tx - a.x, ty - a.y) < 80) poner(c, 'ataque', 0);
+      if (hyp(tx - a.x, ty - a.y) < 80) poner(c, 'ataque', 0);
       break;
     }
     case 'formacion': {
@@ -428,7 +429,7 @@ export function paso(
       const lh = Math.atan2(la.vy, la.vx);
       const tx = la.x - Math.cos(lh) * 50 - Math.sin(lh) * 26 * c.lado;
       const ty = la.y - Math.sin(lh) * 50 + Math.cos(lh) * 26 * c.lado;
-      const dd = Math.hypot(tx - a.x, ty - a.y);
+      const dd = hyp(tx - a.x, ty - a.y);
       th = dd > 30 ? Math.atan2(ty - a.y + la.vy * 0.4, tx - a.x + la.vx * 0.4) : lh;
       gas = clamp((dd - 20) / 60, -0.4, 1);
       break;
@@ -497,7 +498,7 @@ export function paso(
   for (const o of lista) {
     if (o === c) continue;
     const ox = a.x - o.a.x, oy = a.y - o.a.y;
-    const od = Math.hypot(ox, oy);
+    const od = hyp(ox, oy);
     if (od > 1 && od < 55) {
       mx += (ox / od) * ((55 - od) / 55) * 0.9;
       my += (oy / od) * ((55 - od) / 55) * 0.9;
@@ -518,7 +519,7 @@ export function paso(
     gas = 1;
   } else {
     // Dive no steeper than the height allows.
-    const n = Math.hypot(mx, my) || 1;
+    const n = hyp(mx, my) || 1;
     const lim = clamp((alto - 50) / 230, 0.15, 1);
     if (-my / n > lim) {
       my = -lim * n;
@@ -594,7 +595,7 @@ export function paso(
 
 /** True if (x, y) with margin m touches the fighter. */
 export function tocado(c: Caza, x: number, y: number, m = 2): boolean {
-  return Math.hypot(c.a.x - x, c.a.y - y) < RADIO + m;
+  return hyp(c.a.x - x, c.a.y - y) < RADIO + m;
 }
 
 /* ── Drawing ────────────────────────────────────────────────────────────── */
@@ -766,11 +767,31 @@ function cabezaRaton(g: Ctx, arriba: boolean) {
  * still cycles (4 phases at 20 fps) and the cache fills within a few seconds.
  */
 const SPR_CAZA = new Map<string, HTMLCanvasElement>();
-function spriteCaza(m: ModeloAvion, f: number, jefa: boolean, fase: number, gas: number): HTMLCanvasElement {
-  const key = `${m}|${f}|${jefa ? 1 : 0}|${fase}|${gas}`;
+/*
+ * Each new sprite costs a readback, so at most 2 are baked per frame: past that
+ * a fighter borrows a baked phase/throttle of the same roll frame (it gets its
+ * own a frame or two later). A full cache drops its oldest sprite, not all of
+ * them (clearing it made every fighter re-bake at once: a stutter).
+ */
+const NUEVOS_POR_CUADRO = 2;
+let nuevosT = NaN, nuevos = 0;
+function spriteCaza(m: ModeloAvion, f: number, jefa: boolean, fase: number, gas: number, t: number): HTMLCanvasElement {
+  const base = `${m}|${f}|${jefa ? 1 : 0}|`;
+  const key = `${base}${fase}|${gas}`;
   let c = SPR_CAZA.get(key);
   if (c) return c;
-  if (SPR_CAZA.size > 700) SPR_CAZA.clear();
+  if (t !== nuevosT) {
+    nuevosT = t;
+    nuevos = 0;
+  }
+  if (nuevos >= NUEVOS_POR_CUADRO) {
+    for (let q = 0; q < 12; q++) {
+      const otro = SPR_CAZA.get(`${base}${(fase + (q >> 2)) & 3}|${(gas + q) % 3}`);
+      if (otro) return otro;
+    }
+  }
+  nuevos++;
+  while (SPR_CAZA.size >= 700) SPR_CAZA.delete(SPR_CAZA.keys().next().value!);
   const mk = mascara(m, f);
   const w = trabajo();
   w.clearRect(0, 0, OW, OH);
@@ -814,7 +835,7 @@ function siluetaBlanca(src: HTMLCanvasElement): HTMLCanvasElement {
 export function dibujar(g: Ctx, c: Caza, x: number, y: number, t: number): void {
   const a = c.a;
   const f = framePara(a.alabeo, a.carga);
-  const img = spriteCaza(c.modelo, f, !!c.jefa, Math.floor(fin(t) * 20) & 3, Math.round(clamp(fin(a.gas), 0, 1) * 2));
+  const img = spriteCaza(c.modelo, f, !!c.jefa, Math.floor(fin(t) * 20) & 3, Math.round(clamp(fin(a.gas), 0, 1) * 2), t);
   const L = A.LOOKS[c.modelo];
   g.save();
   g.translate(Math.round(x), Math.round(y));
