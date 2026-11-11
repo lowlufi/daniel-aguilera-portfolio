@@ -687,6 +687,22 @@ const hex = (h: string) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5),
 /** Margarita: bright red. Mice: lilac. */
 const ROJA: Paleta = { osc: hex('#4a0812'), med: hex('#f42a34'), luz: hex('#ffc8b8'), vidrio: hex('#6a2a3e') };
 const LILA: Paleta = { osc: hex('#24164e'), med: hex('#7a5ad0'), luz: hex('#e0d4ff'), vidrio: hex('#3e3a72') };
+/*
+ * At night (and in the storm, which forces the night theme) the day lilac melts
+ * into the #2c2266…#5a4090 sky, and the front layer's night wash darkens it
+ * further: a paler lilac keeps the silhouette readable. The ink stays deep.
+ */
+const LILA_NOCHE: Paleta = { osc: hex('#1a1030'), med: hex('#c4a8ff'), luz: hex('#fff4ff'), vidrio: hex('#4e4890') };
+/*
+ * Whether the mice fly in night colours. Set from the engine's smoothed hour
+ * light with hysteresis, so the dusk fade (which passes 0.5) doesn't flip the
+ * palette back and forth and re-bake the cache twice.
+ */
+let lilaNoche = false;
+export function nocheCazas(k: number): void {
+  if (k > 0.6) lilaNoche = true;
+  else if (k < 0.4) lilaNoche = false;
+}
 
 /** Palette swap by luminance (pure white glints stay); the player's head goes, glass in its place. */
 function recolorear(d: Uint8ClampedArray, pal: Paleta, mk: Mascara, blanco: boolean) {
@@ -776,7 +792,7 @@ const SPR_CAZA = new Map<string, HTMLCanvasElement>();
 const NUEVOS_POR_CUADRO = 2;
 let nuevosT = NaN, nuevos = 0;
 function spriteCaza(m: ModeloAvion, f: number, jefa: boolean, fase: number, gas: number, t: number): HTMLCanvasElement {
-  const base = `${m}|${f}|${jefa ? 1 : 0}|`;
+  const base = `${m}|${f}|${jefa ? 1 : lilaNoche ? 2 : 0}|`;
   const key = `${base}${fase}|${gas}`;
   let c = SPR_CAZA.get(key);
   if (c) return c;
@@ -798,7 +814,7 @@ function spriteCaza(m: ModeloAvion, f: number, jefa: boolean, fase: number, gas:
   // The phase picks prop blade / flame flicker / scarf wave like a live `t` would.
   A.conFuenteSprite(copiaCPU, () => drawPlaneGiro(w, m, OX, OY, 0, ALABEO_FRAME[f], 1, fase * 0.025, gas / 2, false, []));
   const img = w.getImageData(0, 0, OW, OH);
-  recolorear(img.data, jefa ? ROJA : LILA, mk, false);
+  recolorear(img.data, jefa ? ROJA : lilaNoche ? LILA_NOCHE : LILA, mk, false);
   c = document.createElement('canvas');
   c.width = OW;
   c.height = OH;
@@ -866,10 +882,18 @@ export function dibujar(g: Ctx, c: Caza, x: number, y: number, t: number): void 
     A.R(g, nx + 1, -2, 2, 5, '#fff2a8');
     A.R(g, nx + 4, 0, 2, 1, P.white);
   }
+  // Night: position lights, like the windows and lamps on the ground. A red
+  // beacon blinks at the tail and a steady green one sits on the far wing.
+  if (lilaNoche && !c.jefa) {
+    if (Math.floor(t * 3) % 2 === 0) A.R(g, -nx + 2, 0, 1, 1, '#ff3a4a');
+    A.R(g, -2, a.alabeo >= 0 ? -3 : 3, 1, 1, '#6afc9a');
+  }
   g.restore();
   // Health pips once damaged (the boss has her bar on the HUD).
   if (c.hp < c.hpMax && !c.jefa) {
     const bw = 12;
+    // A 1 px frame in the HUD's deepest ink, so the track reads against the night sky too.
+    A.R(g, Math.round(x - bw / 2) - 1, Math.round(y - 13), bw + 2, 4, '#1a1438');
     A.R(g, Math.round(x - bw / 2), Math.round(y - 12), bw, 2, '#3a2a6a');
     A.R(g, Math.round(x - bw / 2), Math.round(y - 12), Math.max(1, Math.round((bw * c.hp) / c.hpMax)), 2, '#ff4a5a');
   }

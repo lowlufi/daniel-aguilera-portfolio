@@ -24,7 +24,7 @@ import * as FU from './fuegos';
 import { dibujarMisilEnemigo } from './misiles-dibujo';
 import * as E from './estelas';
 import * as LT from './lote';
-import { apagarLienzo, dibujarFondo, dibujarLucesSuelo, fondoListo, fondoPendiente, lucesDeSuelo, nombreZona, pedirFondo, precalentarFondo, zonaAltitud, type LucesSuelo, type Paisaje } from './fondo';
+import { anchoLetrero, apagarLienzo, dibujarFondo, dibujarLucesSuelo, escribir, fondoListo, fondoPendiente, lucesDeSuelo, nombreZona, pedirFondo, precalentarFondo, zonaAltitud, type LucesSuelo, type Paisaje } from './fondo';
 import type { Avion, Cuerpo, Mando, Misil, ModeloAvion, Movil, Piloto, Vehiculo, Bomba, BombaTipo } from './fisica-tipos';
 import { CASA, NOMBRE, PILOTOS, pilotoGuardado } from './pilotos';
 import * as HG from './hangar';
@@ -609,6 +609,8 @@ export type SavedGame = {
   jefeFor?: number;
   craters: [number, number, number][];
   cap?: Record<Arma, number>;
+  /** Written by hard mode (racks of 1): without it, `cap` comes from an old save and is ignored. */
+  duro?: true;
   bridges?: [number, number][];
   mapa?: Mapa;
   puntosMejora?: number;
@@ -1651,6 +1653,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     s.reloadT = 0;
     s.fireT = 0;
     s.bombT = 0;
+    s.bombReloadT = 0;
     s.flares = s.cap.bengala;
     s.flareT = 0;
     s.score = 0;
@@ -1689,11 +1692,10 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       s.costa = s.enValpo ? 1 : 0;
       for (const [x, y, r] of from.craters) crater(x, y, r);
       for (const [x0, x1] of from.bridges ?? []) bridge(x0, x1);
-      if (from.cap) {
+      // Only hard-mode saves carry a trustworthy cap: older ones would bring back racks of 3.
+      if (from.cap && from.duro) {
         for (const k of ['misil', 'bomba', 'bengala'] as Arma[]) s.cap[k] = clamp(Math.round(from.cap[k] || 0), s.cap[k], capMax(k));
-        s.ammo = s.cap.misil;
-        s.bombAmmo = s.cap.bomba;
-        s.flares = s.cap.bengala;
+        rellenarRack();
       }
     }
     nextWave();
@@ -1748,7 +1750,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     // loaded onto the new map they'd be dug and painted in the wrong place (planks on the sea).
     const viaja = !!s.toMapa && s.toMapa !== s.mapa;
     writeSave({
-      v: 1, pilot: s.piloto, avion: s.spec.id, bomba: s.bomba, wave: s.wave, score: s.ckScore, kills: s.ckKills, lives: s.lives, lost: [...s.lost], cap: { ...s.cap }, bridges: viaja ? [] : s.bridges,
+      v: 1, pilot: s.piloto, avion: s.spec.id, bomba: s.bomba, wave: s.wave, score: s.ckScore, kills: s.ckKills, lives: s.lives, lost: [...s.lost], cap: { ...s.cap }, duro: true, bridges: viaja ? [] : s.bridges,
       meta: s.meta, bossFor: s.bossFor, bossCount: s.bossCount, jefeFor: s.jefeFor, craters: viaja ? [] : s.craters, puntosMejora: s.puntosMejora, niv: { ...s.niv }, mapa: s.toMapa || s.mapa, enValpo: s.toMapa === 'oceano' ? false : s.enValpo, at: Date.now(),
     });
   }
@@ -1918,7 +1920,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     // From wave 2 on, a lost game can carry on from the same wave (score back to 0).
     writeSave(
       s.wave >= 2
-        ? { v: 1, pilot: s.piloto, avion: s.spec.id, bomba: s.bomba, wave: s.wave, score: 0, kills: 0, lives: LIVES, lost: [], cap: { ...s.cap }, bridges: s.bridges, meta: META_MAX, bossFor: s.bossFor, bossCount: s.bossCount, craters: s.craters, mapa: s.mapa, enValpo: s.enValpo, jefeFor: s.jefeFor, at: Date.now() }
+        ? { v: 1, pilot: s.piloto, avion: s.spec.id, bomba: s.bomba, wave: s.wave, score: 0, kills: 0, lives: LIVES, lost: [], cap: { ...s.cap }, duro: true, bridges: s.bridges, meta: META_MAX, bossFor: s.bossFor, bossCount: s.bossCount, craters: s.craters, mapa: s.mapa, enValpo: s.enValpo, jefeFor: s.jefeFor, at: Date.now() }
         : null,
     );
     const record = s.score > s.best;
@@ -2179,9 +2181,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         bengala: s.spec.flareRack + s.niv.municion + extra('bengala', viejo.flareRack),
       };
       for (const k of ['misil', 'bomba', 'bengala'] as Arma[]) s.cap[k] = Math.min(s.cap[k], capMax(k));
-      s.ammo = s.cap.misil;
-      s.bombAmmo = s.cap.bomba;
-      s.flares = s.cap.bengala;
+      rellenarRack();
       // Damage carries over to the parts the new plane also has: no free repair by swapping.
       s.lost = s.lost.filter((q) => s.spec.parts.includes(q));
       s.hp = s.spec.parts.length + 1 - s.lost.length;
@@ -2205,16 +2205,33 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       bombas: HG.TIPOS_BOMBA.filter((b) => HG.bombaLibre(b, s.spec.id)),
     };
   }
-  /** The «munición» upgrade adds one slot of each weapon per level (and fills them). */
+  /**
+   * Fills a weapon's rack (all three without `kind`) and restarts its reload
+   * timer: a refill never leaves a half-done reload that would finish the next
+   * shot almost at once.
+   */
+  function rellenarRack(kind?: Arma) {
+    if (!kind || kind === 'misil') {
+      s.ammo = s.cap.misil;
+      s.reloadT = 0;
+    }
+    if (!kind || kind === 'bomba') {
+      s.bombAmmo = s.cap.bomba;
+      s.bombReloadT = 0;
+    }
+    if (!kind || kind === 'bengala') {
+      s.flares = s.cap.bengala;
+      s.flareT = 0;
+    }
+  }
+  /** The «munición» level's floor for each weapon's rack (and fills them); used when loading. */
   function aplicarMunicion() {
     s.cap = {
       misil: Math.max(s.cap.misil, s.spec.rack + s.niv.municion),
       bomba: Math.max(s.cap.bomba, s.spec.bombRack + s.niv.municion),
       bengala: Math.max(s.cap.bengala, s.spec.flareRack + s.niv.municion),
     };
-    s.ammo = s.cap.misil;
-    s.bombAmmo = s.cap.bomba;
-    s.flares = s.cap.bengala;
+    rellenarRack();
   }
   /** Buys one level of an upgrade if there are enough ⭐. */
   function mejorar(k: Mejorable) {
@@ -2222,7 +2239,12 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     if (s.niv[k] >= NIVEL_MAX || s.puntosMejora < costo) return false;
     s.puntosMejora -= costo;
     s.niv[k]++;
-    if (k === 'municion') aplicarMunicion();
+    if (k === 'municion') {
+      // One more slot of each weapon on top of the ones won from crates (never below the level's floor).
+      const base = { misil: s.spec.rack, bomba: s.spec.bombRack, bengala: s.spec.flareRack } as Record<Arma, number>;
+      for (const a of ['misil', 'bomba', 'bengala'] as Arma[]) s.cap[a] = Math.min(capMax(a), Math.max(s.cap[a] + 1, base[a] + s.niv.municion));
+      rellenarRack();
+    }
     if (k === 'salud') s.coraza = s.niv.salud;
     save();
     return true;
@@ -2743,9 +2765,12 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     s.hp = s.spec.hp;
     s.dead = false;
     s.inv = 3 + s.ayuda;
-    s.ammo = s.cap.misil;
-    s.bombAmmo = s.cap.bomba;
-    s.flares = s.cap.bengala;
+    rellenarRack();
+    // The gun only cools while flying, so a plane lost with it hot would be born hot.
+    s.heat = 0;
+    s.hot = false;
+    s.gunT = 0;
+    s.bocaT = 0;
     // A concrete tip about what just got the plane, not a scolding.
     const tip = {
       misil: 'Tip: gira fuerte en el último momento o suelta bengalas (L / ✨)',
@@ -3168,9 +3193,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       s.inv = Math.max(s.inv, 1);
     } else if (s.cap[kind] < capMax(kind)) {
       s.cap[kind]++;
-      if (kind === 'misil') s.ammo = s.cap.misil;
-      else if (kind === 'bomba') s.bombAmmo = s.cap.bomba;
-      else s.flares = s.cap.bengala;
+      rellenarRack(kind);
       pop(x, y + 16, `¡+1 ${PRIZE_NAME[kind]}! (${s.cap[kind]})`, P.gold);
     } else {
       s.score += 300;
@@ -3208,6 +3231,20 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
    * Lock-on: keep the nose on one enemy (within LOCK_CONO, up to LOCK_ALCANCE) for a
    * second and it locks; the next missile homes on it.
    */
+  /**
+   * One Fijable per entity, made the first time it's considered and kept for its
+   * life (a WeakMap: it dies with the entity). stepLock runs every sub-step
+   * (~120 Hz) over every enemy, so it must not build closures each time.
+   */
+  const fijables = new WeakMap<object, Fijable>();
+  function fijable(key: object, crear: () => Fijable): Fijable {
+    let f = fijables.get(key);
+    if (!f) {
+      f = crear();
+      fijables.set(key, f);
+    }
+    return f;
+  }
   function stepLock(dt: number) {
     const p = s.plane;
     // WWII rockets have no seeker: nothing to lock, aim with the nose.
@@ -3217,7 +3254,9 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       s.lockKey = null;
       return;
     }
-    let best: { key: object; f: Fijable } | null = null;
+    // Two locals instead of a `{ key, f }` object: this runs every sub-step, so no garbage here.
+    let bestKey: object | null = null;
+    let bestF: Fijable | null = null;
     // A wide cone (~29°) out to a long range; the target already being locked keeps
     // the lock in an even wider one (~46°), so a turning fight doesn't drop it.
     let bestA = LOCK_CONO;
@@ -3229,32 +3268,50 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       const a = Math.abs(((Math.atan2(dy, dx) - p.rumbo + Math.PI * 3) % (Math.PI * 2)) - Math.PI);
       if (key === s.lockKey && a < LOCK_CONO_MANTIENE) {
         bestA = -1;
-        best = { key, f };
+        bestKey = key;
+        bestF = f;
       } else if (a < bestA) {
         bestA = a;
-        best = { key, f };
+        bestKey = key;
+        bestF = f;
       }
     };
-    for (const c of s.cars) if (c.hp > 0) consider(c, { pos: () => c.mid, vivo: () => c.hp > 0 && s.cars.includes(c), r: 8 });
-    for (const a of s.aereos) if (a.hp > 0) consider(a, { pos: () => a, vivo: () => a.hp > 0 && s.aereos.includes(a), r: 8 });
-    for (const u of s.gigantes) if (u.viva) consider(u, { pos: () => ({ x: u.x, y: u.y + 8, vx: u.vx, vy: 0 }), vivo: () => u.viva, r: 8 });
-    for (const f of s.fighters) if (f.hp > 0) consider(f, { pos: () => f.a, vivo: () => f.hp > 0 && s.fighters.includes(f), r: 8 });
+    for (const c of s.cars) if (c.hp > 0) consider(c, fijable(c, () => ({ pos: () => c.mid, vivo: () => c.hp > 0 && s.cars.includes(c), r: 8 })));
+    for (const a of s.aereos) if (a.hp > 0) consider(a, fijable(a, () => ({ pos: () => a, vivo: () => a.hp > 0 && s.aereos.includes(a), r: 8 })));
+    for (const u of s.gigantes) {
+      if (!u.viva) continue;
+      consider(u, fijable(u, () => {
+        // One Movil reused per giant: whoever calls pos() reads it at once and never keeps it.
+        const q: Movil = { x: u.x, y: u.y + 8, vx: u.vx, vy: 0 };
+        return {
+          pos: () => {
+            q.x = u.x;
+            q.y = u.y + 8;
+            q.vx = u.vx;
+            return q;
+          },
+          vivo: () => u.viva,
+          r: 8,
+        };
+      }));
+    }
+    for (const f of s.fighters) if (f.hp > 0) consider(f, fijable(f, () => ({ pos: () => f.a, vivo: () => f.hp > 0 && s.fighters.includes(f), r: 8 })));
     const j = s.jefe;
-    if (j) consider(j, { pos: () => j, vivo: () => s.jefe === j, r: 30 });
-    const b = best as { key: object; f: Fijable } | null;
-    if (b && b.key === s.lockKey) {
+    if (j) consider(j, fijable(j, () => ({ pos: () => j, vivo: () => s.jefe === j, r: 30 })));
+    const bKey = bestKey as object | null, bF = bestF as Fijable | null;
+    if (bKey && bF && bKey === s.lockKey) {
       const before = s.lockT;
       s.lockT += dt;
-      s.lockCand = b.f;
+      s.lockCand = bF;
       if (before < LOCK_TIME && s.lockT >= LOCK_TIME && !s.attract) {
         AB.fijado();
-        if (s.fighters.some((f) => b.f.pos() === f.a)) radio('Ratón en apuros', RADIO.fijado, true);
+        if (s.fighters.some((f) => bF.pos() === f.a)) radio('Ratón en apuros', RADIO.fijado, true);
       }
       // The seeker's growl while it hunts, then its high steady tone for as long as the lock holds.
       else if (s.lockT > 0.1 && !s.attract && s.mode === 'play') AB.fijando(Math.min(1, s.lockT / LOCK_TIME));
-    } else if (b) {
-      s.lockKey = b.key;
-      s.lockCand = b.f;
+    } else if (bKey && bF) {
+      s.lockKey = bKey;
+      s.lockCand = bF;
       s.lockT = 0;
     } else {
       s.lockT = Math.max(0, s.lockT - dt * 3);
@@ -4373,7 +4430,13 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         if (s.boost === 'cohetes') s.ammo = s.cap.misil;
         if (s.boost === 'bombas') s.bombAmmo = s.cap.bomba;
         if (s.boost === 'bengalas') s.flares = s.cap.bengala;
-        if (s.boostT <= 0) s.boost = '';
+        if (s.boostT <= 0) {
+          // The boost kept the rack full; restart that weapon's reload so it doesn't finish at once.
+          if (s.boost === 'cohetes') s.reloadT = 0;
+          else if (s.boost === 'bombas') s.bombReloadT = 0;
+          else if (s.boost === 'bengalas') s.flareT = 0;
+          s.boost = '';
+        }
       }
       if (s.ammo < s.cap.misil) {
         s.reloadT += dt;
@@ -4619,6 +4682,13 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       if (helado) c.vx *= Math.max(0, 1 - dt * 8);
       FA.pasoVehiculo(c, c.mem.puente > 0 || helado ? 0 : order.velocidad * speedUp, dt, ground, look.w);
       c.wheel += Math.abs(c.x - x0);
+      // Headlights: the painted lamp on the left edge of the sprite glows at dusk
+      // and night (emitted from step, like the fighters' and missiles' lights, so
+      // it ages with the pause; only near the camera, to spare the light pool).
+      if (nocheK > 0.3 && c.hp > 0 && !helado && Math.abs(c.x - (s.camX + view.vw / 2)) < view.vw / 2 + 60 &&
+          (c.kind === 'jeep' || c.kind === 'camion' || c.kind === 'micro' || c.kind === 'trolebus')) {
+        L.luz(s.luces, c.x - look.w / 2 + 2, c.y + c.suspension + 7, 10, '#ffe6a0', 0.03);
+      }
       // Stuck in broken ground: the mice get out and build a plank bridge
       // across it (if there's no crater to bridge, they just bounce out).
       if (c.mem.puente > 0) {
@@ -5603,6 +5673,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       tardeK += ((theme === 'tarde' ? 1 : 0) - tardeK) * kq;
     }
     L.intensidadNoche(Math.max(nocheK, s.plane.y > 2300 ? 1 : 0));
+    CZ.nocheCazas(Math.max(nocheK, s.plane.y > 2300 ? 1 : 0));
     const shake = still || s.calma ? 0 : Math.min(9, s.shake);
     const shx = shake > 0.3 ? Math.round(rand(-shake, shake)) : 0;
     const shy = shake > 0.3 ? Math.round(rand(-shake, shake)) : 0;
@@ -5687,17 +5758,18 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     {
       const veil = theme === 'noche' ? 0.38 : theme === 'tarde' ? 0.14 : 0;
       if (veil > 0) {
-        g.save();
-        g.beginPath();
-        g.moveTo(0, vh);
-        for (let x = 0; x <= vw; x += 4) g.lineTo(x, sy(Math.max(ground(x + cam), s.mapa === 'oceano' || s.mapa === 'tormenta' ? OC.NIVEL_MAR : 0)) - 2);
-        g.lineTo(vw, vh);
-        g.closePath();
-        g.clip();
+        // Columns in one path and a single fill (like the storm floor below) instead of a
+        // sloped clip path every frame: no screen-sized mask, and a crisp pixel edge.
+        const nivel = s.mapa === 'oceano' || s.mapa === 'tormenta' ? OC.NIVEL_MAR : 0;
+        const velo = new Path2D();
+        for (let x = 0; x < vw; x += 2) {
+          const top = sy(Math.max(ground(x + cam), nivel)) - 2;
+          if (top < vh) velo.rect(x, top, 2, vh - top);
+        }
         g.globalAlpha = veil;
         g.fillStyle = theme === 'noche' ? '#2a2048' : '#5a3048';
-        g.fillRect(0, 0, vw, vh);
-        g.restore();
+        g.fill(velo);
+        g.globalAlpha = 1;
       }
     }
     // Dusk and night: the strip's windows light up (some at dusk, the rest after dark) and the street lamps come on.
@@ -5799,14 +5871,11 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     for (const c of s.cars) {
       const x = sx(c.x);
       if (x < -40 || x > vw + 40) continue;
-      A.drawVehicle(g, c.kind, x, sy(c.y + c.suspension), -c.angulo, c.wheel, c.aim, s.t, c.flash > 0);
+      // Iced over: the glaze follows the sprite's silhouette and tilt (drawn inside drawVehicle).
+      A.drawVehicle(g, c.kind, x, sy(c.y + c.suspension), -c.angulo, c.wheel, c.aim, s.t, c.flash > 0, c.mem.hielo > 0 ? Math.min(1, c.mem.hielo) : 0);
       if (c.mem.hielo > 0) {
-        // Iced over: a pale blue glaze and a few icicles.
+        // A few icicles under the frozen vehicle.
         const lk = A.VEH_LOOK[c.kind];
-        const top = sy(c.y + c.suspension + lk.h);
-        g.globalAlpha = 0.45 * Math.min(1, c.mem.hielo);
-        A.R(g, Math.round(x - lk.w / 2), top, lk.w, lk.h, '#bfe8ff');
-        g.globalAlpha = 1;
         for (let i = -lk.w / 2 + 2; i < lk.w / 2; i += 5) A.R(g, Math.round(x + i), sy(c.y + c.suspension) - 1, 1, 2 + (Math.abs(i) % 2), '#e6f6ff');
       }
       const life = c.hp / (isBoss(c.kind) ? s.bossMax : VEH[c.kind].hp);
@@ -5977,8 +6046,9 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       tupFx[1] = sy(y);
       return tupFx;
     }, s.t);
-    if (loteFx) LT.terminar();
+    // The fireworks (up to 900 particles, 1–20 rects each) go into the same batch, in the same order as before.
     FU.dibujarFuegos(g, s.fuegos, sx, sy, s.t, vw, vh);
+    if (loteFx) LT.terminar();
     GR.dibujar(g, s.sangre, sx, sy, vw, vh);
     // By day the glows go here, under the plane; graded, they go on top (below).
     if (!gradua) L.dibujarLuces(g, s.luces, toScreen, s.t, ySuperficie);
@@ -6226,21 +6296,23 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     }
 
     // Floating score text (cached sprites with an eased pop: jugo.ts).
-    dibujarPops(g, s.pops, sx, sy, vw, still || s.calma);
+    // Scaled like the radar and the bubble, so they stay readable on PC at far zooms.
+    dibujarPops(g, s.pops, sx, sy, vw, still || s.calma, clamp(Math.round(2 / view.s), 1, 6));
 
-    // Missile warnings at the edge of the screen.
+    // Missile warnings at the edge of the screen (scaled with the zoom like the radar).
     if (s.mode === 'play' && !s.dead && Math.floor(s.t * 8) % 2) {
+      const u = clamp(Math.round(2 / view.s), 1, 6);
       for (const sh of s.shots) {
         if (!sh.enemy || sh.tgt !== p) continue;
         const x = sx(sh.m.x);
         const y = sy(sh.m.y);
         if (x >= 0 && x < vw && y >= 0 && y < vh) continue;
-        const cx = clamp(x, 6, vw - 7);
-        const cy = clamp(y, 30, vh - A.DIRT - 6);
-        D.disc(g, cx, cy, 4, P.red0);
-        D.disc(g, cx, cy, 3, P.red);
-        A.R(g, cx, cy - 2, 1, 3, P.white);
-        A.R(g, cx, cy + 2, 1, 1, P.white);
+        const cx = clamp(x, 6 * u, vw - 7 * u);
+        const cy = clamp(y, 30 * u, vh - A.DIRT - 6 * u);
+        D.disc(g, cx, cy, 4 * u, P.red0);
+        D.disc(g, cx, cy, 3 * u, P.red);
+        A.R(g, cx, cy - 2 * u, u, 3 * u, P.white);
+        A.R(g, cx, cy + 2 * u, u, u, P.white);
       }
     }
 
@@ -6269,12 +6341,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           A.R(g, cx + ux * r - (ux > 0 ? 3 : 0), cy + uy * r - (uy > 0 ? 0 : 0), 4, 1, col);
           A.R(g, cx + ux * r - (ux > 0 ? 0 : 0), cy + uy * r - (uy > 0 ? 3 : 0), 1, 4, col);
         }
-        if (locked) {
-          g.font = 'bold 7px "Fredoka", "Nunito", sans-serif';
-          g.textAlign = 'center';
-          g.fillStyle = P.red;
-          g.fillText('FIJADO', cx, cy - r - 3);
-        }
+        // Pixel font (not an antialiased TrueType): the reticle is on screen all battle long.
+        if (locked) escribir(g, 'FIJADO', cx - Math.round(anchoLetrero('FIJADO') / 2), cy - r - 9, P.red, '#1a1438');
       }
     }
 
@@ -6311,11 +6379,9 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         g.globalAlpha = 1;
         for (let i = 0; i < 4; i++) A.R(g, ax + bob + (right ? 3 + i : -3 - i), ay - 3 + i, 1, 7 - 2 * i, P.p1);
         A.R(g, ax - 6 + bob + (right ? 0 : 6), ay - 1, 6, 2, P.p1);
-        g.font = 'bold 7px "Fredoka", "Nunito", sans-serif';
-        g.textAlign = right ? 'right' : 'left';
-        g.fillStyle = '#fff8e7';
-        g.fillText(`${Math.round(hyp(best.x - p.x, best.y - p.y) * 3.5)} m`, right ? ax - 11 : ax + 11, ay + 3);
-        g.textAlign = 'center';
+        // Pixel font; LETRAS has no lower case, so the unit is 'M'.
+        const dist = `${Math.round(hyp(best.x - p.x, best.y - p.y) * 3.5)} M`;
+        escribir(g, dist, right ? ax - 11 - anchoLetrero(dist) : ax + 11, ay - 2, '#fff8e7', '#1a1438');
       }
     }
 
@@ -6334,7 +6400,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       g.globalAlpha = 0.5;
       A.R(g, ax - 1, top - 1, 4, bot - top + 2, '#3a2a6a');
       g.globalAlpha = 1;
-      for (const z of [950, 1700, 2300]) A.R(g, ax - 2, altY(z), 6, 1, 'rgba(255,255,255,0.5)');
+      // Zone marks in the HUD's pale lilac: a solid palette colour, legible over clouds and night sky alike.
+      for (const z of [950, 1700, 2300]) A.R(g, ax - 2, altY(z), 6, 1, '#c8c0e0');
       for (const sh of s.shots) if (sh.enemy && sh.tgt === p) A.R(g, ax, altY(sh.m.y), 2, 1, P.red);
       for (const a of s.aereos) A.R(g, ax, altY(a.y), 2, 1, P.p0);
       A.R(g, ax - 2, altY(p.y) - 1, 6, 3, P.gold);
@@ -6951,6 +7018,9 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   window.addEventListener('pagehide', save);
   const onBlur = () => {
     keys.clear();
+    // Buttons held when the window lost focus (Alt+Tab with the mouse pressed, a finger on a
+    // touch button) never send their «up»: release them, but keep x/y/gas (they refresh on move).
+    touch.gun = false; touch.flare = false; touch.bomb = false; touch.fire = false; touch.nuke = false;
     syncInput();
   };
   window.addEventListener('keydown', onKey);
@@ -6965,11 +7035,24 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     zoomSuave(() => fit());
     s.hudKey = '';
   }
+  // Wheel/trackpad zoom: one step per ~60 px of accumulated scroll with a short cooldown, so a
+  // two-finger swipe (dozens of tiny events plus inertia) doesn't run through every level at once.
+  let ruedaAcc = 0, ruedaT = 0;
   const onWheel = (e: WheelEvent) => {
-    if (s.mode !== 'play' || Math.abs(e.deltaY) < 4) return;
-    zoom(e.deltaY > 0 ? 1 : -1);
+    if (e.ctrlKey) e.preventDefault(); // trackpad pinch / ctrl+wheel: game zoom, not page zoom
+    if (s.mode !== 'play' || s.attract || s.paused || s.tienda) { ruedaAcc = 0; return; }
+    const now = performance.now();
+    if (now < ruedaT) return;
+    // deltaMode 1 = lines (Firefox/Windows sends ±3): ~40 px per line; 2 = pages.
+    const d = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    ruedaAcc += d;
+    const umbral = e.ctrlKey ? 30 : 60; // the pinch sends small deltas
+    if (Math.abs(ruedaAcc) < umbral) return;
+    zoom(ruedaAcc > 0 ? 1 : -1);
+    ruedaAcc = 0;
+    ruedaT = now + 180;
   };
-  box.addEventListener('wheel', onWheel, { passive: true });
+  box.addEventListener('wheel', onWheel, { passive: false });
 
   /* ── Loop ── */
 

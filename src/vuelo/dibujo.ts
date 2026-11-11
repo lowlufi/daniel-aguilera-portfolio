@@ -1942,10 +1942,12 @@ export function vehicleSprite(k: VehiculoTipo, f: number) {
   return D.outlined(`veh|${k}|${f}`, L.ink ?? VINK, L.w + 6, L.h + 6 + (L.below ?? 0), L.w / 2 + 3, L.h + 2, (g) => L.paint(g, f));
 }
 
-const flashCache = new Map<HTMLCanvasElement, HTMLCanvasElement>();
-/** A white silhouette of a sprite, for the hit flash. */
-function white(src: HTMLCanvasElement) {
-  let c = flashCache.get(src);
+const tintCache = new Map<string, Map<HTMLCanvasElement, HTMLCanvasElement>>();
+/** A flat silhouette of a sprite in `color` (source-in), cached per sprite and colour. */
+function tinted(src: HTMLCanvasElement, color: string) {
+  let porColor = tintCache.get(color);
+  if (!porColor) tintCache.set(color, (porColor = new Map()));
+  let c = porColor.get(src);
   if (!c) {
     c = document.createElement('canvas');
     c.width = src.width;
@@ -1953,12 +1955,16 @@ function white(src: HTMLCanvasElement) {
     const g = c.getContext('2d')!;
     g.drawImage(src, 0, 0);
     g.globalCompositeOperation = 'source-in';
-    g.fillStyle = '#fff';
+    g.fillStyle = color;
     g.fillRect(0, 0, c.width, c.height);
-    flashCache.set(src, c);
+    porColor.set(src, c);
   }
   return c;
 }
+/** A white silhouette of a sprite, for the hit flash. */
+const white = (src: HTMLCanvasElement) => tinted(src, '#fff');
+/** The pale blue of the ice glaze over a frozen vehicle. */
+const HIELO = '#bfe8ff';
 
 /**
  * A whip antenna: a fine 1 px line from (x, y) up `len` px whose tip lags and
@@ -2030,9 +2036,10 @@ function puffSpr(oscuro: boolean, grande: boolean, tenue: boolean): HTMLCanvasEl
 /**
  * A vehicle with its wheels at (x, y) on screen, tilted by `tilt` (screen
  * radians). `wheel` is the distance driven (turns the wheels), `aim` the
- * screen angle of the tank's barrel or the radar sweep.
+ * screen angle of the tank's barrel or the radar sweep. `glaze` (0..1) lays
+ * the ice tint over the sprite's own silhouette, following the tilt.
  */
-export function drawVehicle(g: Ctx, k: VehiculoTipo, x: number, y: number, tilt: number, wheelTurn: number, aim: number, t: number, flash: boolean) {
+export function drawVehicle(g: Ctx, k: VehiculoTipo, x: number, y: number, tilt: number, wheelTurn: number, aim: number, t: number, flash: boolean, glaze = 0) {
   const L = VEH_LOOK[k];
   const f = ((Math.floor(wheelTurn / 3) % 4) + 4) % 4;
   const img = vehicleSprite(k, f);
@@ -2065,14 +2072,24 @@ export function drawVehicle(g: Ctx, k: VehiculoTipo, x: number, y: number, tilt:
     }
   }
   const src = flash ? white(img) : img;
-  if (L.below) {
-    // Boats: the hull under the waterline shows faintly through the water.
-    const top = L.h + 3;
-    g.drawImage(src, 0, 0, src.width, top, -L.w / 2 - 3, -L.h - 2, src.width, top);
-    g.globalAlpha = 0.5;
-    g.drawImage(src, 0, top, src.width, src.height - top, -L.w / 2 - 3, 1, src.width, src.height - top);
-    g.globalAlpha = 1;
-  } else g.drawImage(src, -L.w / 2 - 3, -L.h - 2);
+  // `alpha` is the sprite's own opacity; boats show the hull under the waterline at half of it.
+  const blit = (s: HTMLCanvasElement, alpha: number) => {
+    if (L.below) {
+      // Boats: the hull under the waterline shows faintly through the water.
+      const top = L.h + 3;
+      g.globalAlpha = alpha;
+      g.drawImage(s, 0, 0, s.width, top, -L.w / 2 - 3, -L.h - 2, s.width, top);
+      g.globalAlpha = alpha * 0.5;
+      g.drawImage(s, 0, top, s.width, s.height - top, -L.w / 2 - 3, 1, s.width, s.height - top);
+      g.globalAlpha = 1;
+    } else {
+      g.globalAlpha = alpha;
+      g.drawImage(s, -L.w / 2 - 3, -L.h - 2);
+      g.globalAlpha = 1;
+    }
+  };
+  blit(src, 1);
+  if (glaze > 0) blit(tinted(img, HIELO), 0.45 * glaze);
   // Secondary motion: antennas that lag and swing, exhaust, beacons.
   const sd = (Math.abs(x) * 0.013) % 6.28;
   if (k === 'jeep') {

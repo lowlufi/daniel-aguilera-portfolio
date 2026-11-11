@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { initAudio, jingleIntro, jingleStart, pauseAudio, setMusicMood, setMusicVolume, setMuted as setAudioMuted, menu } from '../game/audio';
 import { cargarSonidos } from './sonido';
 import * as AD from './armas-dibujo';
@@ -55,9 +55,10 @@ const CHIP = 'hud-panel h-8 [@media(min-height:500px)]:h-9 gap-1.5 px-2 text-sm'
 /** The phone HUD: the same plates, small, in one tight row so the sky stays clear. */
 const CHIP_M = 'hud-panel h-5 gap-0.5 px-1 text-[10px]';
 /** The HUD's cockpit switches: cream key caps on the same pixel frame. */
-const TECLA = 'hud-key h-8 [@media(min-height:500px)]:h-9 text-sm';
+// Fingers (pointer:coarse) get the 44 px minimum, whatever the screen height.
+const TECLA = 'hud-key h-8 [@media(min-height:500px)]:h-9 [@media(pointer:coarse)]:min-h-11 text-sm';
 const TECLA_M = 'hud-key h-7 text-xs';
-const BTN = 'whitespace-nowrap rounded-full bg-[#fff8e7]/95 px-3 md:px-4 h-8 [@media(min-height:500px)]:h-10 text-xs md:text-sm font-extrabold text-[#6b4f3a] shadow-[0_3px_0_rgba(91,70,54,0.2)] hover:-translate-y-0.5 transition-transform';
+const BTN = 'whitespace-nowrap rounded-full bg-[#fff8e7]/95 px-3 md:px-4 h-8 [@media(min-height:500px)]:h-10 [@media(pointer:coarse)]:min-h-11 text-xs md:text-sm font-extrabold text-[#6b4f3a] shadow-[0_3px_0_rgba(91,70,54,0.2)] hover:-translate-y-0.5 transition-transform';
 const GO = 'rounded-full bg-[#7ccf8a] px-6 py-3 text-base font-black text-[#1d4a26] shadow-[0_4px_0_#4f9c5d] hover:-translate-y-0.5 active:translate-y-0.5 active:shadow-[0_1px_0_#4f9c5d] transition-transform';
 
 function readMuted() {
@@ -643,7 +644,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
   const movil = touchUi && (phase === 'play' || phase === 'over');
   const chip = movil ? CHIP_M : CHIP;
   // The HUD's switches (square cream key caps) and its icon scale.
-  const tecla = movil ? `${TECLA_M} w-7` : `${TECLA} w-8 [@media(min-height:500px)]:w-9`;
+  const tecla = movil ? `${TECLA_M} w-7` : `${TECLA} w-8 [@media(min-height:500px)]:w-9 [@media(pointer:coarse)]:min-w-11`;
   // Phones: a compact HUD, so the sky and the thumbs get the screen.
   const ic = movil ? 1.25 : 2;
   const [verticalOk, setVerticalOk] = useState(false);
@@ -677,7 +678,9 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
     // A variable, not a literal: motor.ts may call the optional `onJefeVencido(tipo)`
     // when a flying boss falls (see the story queue below).
     const hooks = {
-      onHud: setHud,
+      // A transition: React renders the HUD in slices between frames instead of one
+      // blocking pass right after the game's rAF (the HUD may land a few ms later).
+      onHud: (h: Hud) => startTransition(() => setHud(h)),
       onOver: (r: Result) => {
         setResult(r);
         setSaved(readSave());
@@ -1060,6 +1063,25 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
     }
     return 'mitades';
   });
+  // Joystick: where the thumb landed (the base), in screen px. The state only mounts the
+  // ring; the ref is what the pointer handlers read, and the knob moves by the DOM directly
+  // (a React render per pointermove would redraw the whole HUD at 60–120 Hz).
+  const [stick, setStick] = useState<{ id: number; bx: number; by: number } | null>(null);
+  const stickRef = useRef<{ id: number; bx: number; by: number } | null>(null);
+  const knobRef = useRef<HTMLDivElement>(null);
+  const soltarStick = () => {
+    stickRef.current = null;
+    setStick(null);
+  };
+  // The touch layer unmounts on pause or when the round ends, so a thumb on the stick never
+  // reports its «up»: forget it (the engine already zeroes its touch vector on pause).
+  useEffect(() => {
+    if (paused || phase !== 'play') {
+      stickRef.current = null;
+      setStick(null);
+      game.current?.touch({ x: 0, y: 0 });
+    }
+  }, [paused, phase]);
   const elegirControl = (c: Control) => {
     setControl(c);
     try {
@@ -1071,17 +1093,20 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
     const DM = (window as unknown as { DeviceMotionEvent?: { requestPermission?: () => Promise<string> } }).DeviceMotionEvent;
     if (c === 'volante' && DM?.requestPermission) DM.requestPermission().catch(() => {});
     neutro.current = null;
+    soltarStick();
     game.current?.girar(0);
     game.current?.apuntar(null);
     game.current?.touch({ x: 0, y: 0 });
   };
-  // Joystick: where the thumb landed (the base) and where it is now, in screen px.
-  const [stick, setStick] = useState<{ id: number; bx: number; by: number; x: number; y: number } | null>(null);
   const neutro = useRef<number | null>(null);
-  const [inclinacion, setInclinacion] = useState(0);
+  // «Volante»: the lean marker moves by the DOM directly, not by state (no HUD render per devicemotion).
+  const inclinaRef = useRef<HTMLSpanElement>(null);
+  const inclinaK = useRef(0);
   // «Volante»: tilt the phone like a steering wheel; the lean when it starts is neutral.
   useEffect(() => {
     if (phase !== 'play' || !touchUi || control !== 'volante' || paused) return;
+    // The marker mounts centred (k = 0) with the layer.
+    inclinaK.current = 0;
     const onMove = (e: DeviceMotionEvent) => {
       const g = e.accelerationIncludingGravity;
       if (!g || g.x == null || g.y == null) return;
@@ -1091,7 +1116,11 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
       if (neutro.current === null) neutro.current = gx;
       const k = Math.max(-1, Math.min(1, -(gx - neutro.current) / 4.5));
       game.current?.girar(k);
-      setInclinacion(Math.round(k * 10) / 10);
+      const k10 = Math.round(k * 10) / 10;
+      if (k10 !== inclinaK.current) {
+        inclinaK.current = k10;
+        if (inclinaRef.current) inclinaRef.current.style.transform = `translateX(${38 + k10 * 38}px)`;
+      }
     };
     window.addEventListener('devicemotion', onMove);
     return () => {
@@ -1109,11 +1138,15 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
     if (!g || !box) return;
     g.setModoRaton(conRaton);
     if (!conRaton) return;
+    // Measured on the box, not the canvas: zoomSuave scales the canvas with a CSS transform for
+    // 0.7 s and getBoundingClientRect would return the transformed (shifted) rect.
     const mueve = (e: MouseEvent) => {
-      const r = canvasRef.current?.getBoundingClientRect();
-      if (r) g.ratonEn(e.clientX - r.left, e.clientY - r.top);
+      const r = box.getBoundingClientRect();
+      g.ratonEn(e.clientX - r.left, e.clientY - r.top);
     };
     const sale = () => g.ratonEn(null);
+    // Only when the cursor leaves the viewport (mouseleave on document differs between engines).
+    const fuera = (e: MouseEvent) => { if (!e.relatedTarget) sale(); };
     // Left: machine gun; right: flares; middle: bomb (missiles on Space).
     const baja = (e: MouseEvent) => {
       if (e.button === 0) g.touch({ gun: true });
@@ -1129,26 +1162,30 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
       else if (e.button === 1) g.touch({ bomb: false });
     };
     const menu = (e: Event) => e.preventDefault();
-    box.style.cursor = 'crosshair';
-    box.addEventListener('mousemove', mueve);
-    box.addEventListener('mouseleave', sale);
+    // Move/leave/contextmenu on the document: the HUD chips, the keys panel and the mission panel
+    // are siblings of the box, so the plane keeps following the cursor over them (and the
+    // crosshair stays). Mousedown stays on the box so a click on a chip doesn't fire the gun.
+    document.body.style.cursor = 'crosshair';
+    document.addEventListener('mousemove', mueve);
+    window.addEventListener('mouseout', fuera);
     box.addEventListener('mousedown', baja);
     window.addEventListener('mouseup', sube);
-    box.addEventListener('contextmenu', menu);
+    document.addEventListener('contextmenu', menu);
     return () => {
-      box.style.cursor = '';
-      box.removeEventListener('mousemove', mueve);
-      box.removeEventListener('mouseleave', sale);
+      document.body.style.cursor = '';
+      document.removeEventListener('mousemove', mueve);
+      window.removeEventListener('mouseout', fuera);
       box.removeEventListener('mousedown', baja);
       window.removeEventListener('mouseup', sube);
-      box.removeEventListener('contextmenu', menu);
+      document.removeEventListener('contextmenu', menu);
       g.touch({ gun: false, flare: false, bomb: false });
       g.ratonEn(null);
     };
   }, [conRaton]);
   // «Tocar»: the plane flies towards the finger.
+  // Measured on the box (the canvas carries a CSS transform during zoomSuave, see `mueve`).
   const puntoEnCanvas = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const r = canvasRef.current?.getBoundingClientRect();
+    const r = boxRef.current?.getBoundingClientRect();
     return r ? [e.clientX - r.left, e.clientY - r.top] as const : null;
   };
   const fingers = useRef(new Map<number, 1 | -1>());
@@ -1280,15 +1317,21 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
     if (control === 'joystick') {
       const box0 = e.currentTarget.getBoundingClientRect();
       // The stick lives on the left half; the right is for the weapon buttons.
-      if (stick || e.clientX - box0.left > box0.width * 0.55) return;
+      if (stickRef.current || e.clientX - box0.left > box0.width * 0.55) return;
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
         /* a pointer that already ended */
       }
-      setStick({ id: e.pointerId, bx: e.clientX, by: e.clientY, x: e.clientX, y: e.clientY });
+      const s = { id: e.pointerId, bx: e.clientX, by: e.clientY };
+      stickRef.current = s;
+      setStick(s);
       return;
     }
+    // A thumb that misses the key column by a few px (or lands in its gaps) is a missed
+    // key press, not a turn: the right half of the sky ends at the column.
+    const bl = botonesRef.current?.getBoundingClientRect().left;
+    if (bl !== undefined && e.clientX >= bl - 12) return;
     const box = e.currentTarget.getBoundingClientRect();
     const side: 1 | -1 = e.clientX - box.left < box.width / 2 ? 1 : -1;
     // No nitro from the sky any more: quick taps there are turn nudges (the nitro is
@@ -1305,15 +1348,17 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
     if (control === 'tocar' && e.buttons) {
       const q = puntoEnCanvas(e);
       if (q) game.current?.apuntar(q[0], q[1]);
-    } else if (control === 'joystick' && stick && e.pointerId === stick.id) {
+    } else if (control === 'joystick' && stickRef.current && e.pointerId === stickRef.current.id) {
+      const s = stickRef.current;
       const R = 46;
-      let dx = e.clientX - stick.bx, dy = e.clientY - stick.by;
+      let dx = e.clientX - s.bx, dy = e.clientY - s.by;
       const d = Math.hypot(dx, dy);
       if (d > R) {
         dx = (dx / d) * R;
         dy = (dy / d) * R;
       }
-      setStick({ ...stick, x: stick.bx + dx, y: stick.by + dy });
+      // The knob slides by the compositor only: no render, no layout.
+      if (knobRef.current) knobRef.current.style.transform = `translate(${dx}px, ${dy}px)`;
       // Screen direction where to fly (up is +y for the game), with a small dead zone.
       const k = Math.max(0, (Math.min(d, R) - 6) / (R - 6));
       game.current?.touch({ x: d > 6 ? (dx / Math.max(1, Math.hypot(dx, dy))) * k : 0, y: d > 6 ? (-dy / Math.max(1, Math.hypot(dx, dy))) * k : 0 });
@@ -1325,8 +1370,8 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
       return;
     }
     if (control === 'joystick') {
-      if (stick && e.pointerId === stick.id) {
-        setStick(null);
+      if (stickRef.current && e.pointerId === stickRef.current.id) {
+        soltarStick();
         game.current?.touch({ x: 0, y: 0 });
       }
       return;
@@ -2478,18 +2523,20 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
       )}
       {phase === 'play' && touchUi && !paused && (
         <>
-          <div className="absolute inset-x-0 bottom-0 top-16 z-10 flex touch-none" onPointerDown={onSkyDown} onPointerMove={onSkyMove} onPointerUp={onSkyUp} onPointerCancel={onSkyUp} onLostPointerCapture={onSkyUp}>
+          {/* The sky starts right under the HUD bar (its measured height, not a fixed 64 px). */}
+          <div className="absolute inset-x-0 bottom-0 z-10 flex touch-none" style={{ top: barraH }} onPointerDown={onSkyDown} onPointerMove={onSkyMove} onPointerUp={onSkyUp} onPointerCancel={onSkyUp} onLostPointerCapture={onSkyUp}>
             {control === 'joystick' && stick && (
-              <div aria-hidden className="pointer-events-none fixed z-20" style={{ left: stick.bx - 46, top: stick.by - 46 }}>
+              // Keyed by pointer: a new thumb always gets a fresh, centred knob.
+              <div key={stick.id} aria-hidden className="pointer-events-none fixed z-20" style={{ left: stick.bx - 46, top: stick.by - 46 }}>
                 <div className="h-[92px] w-[92px] rounded-full border-2 border-[#fff8e7]/50 bg-[#1a1438]/35" />
-                <div className="absolute h-10 w-10 rounded-full border-2 border-[#1a1438] bg-[#ffd84a]/85" style={{ left: 26 + stick.x - stick.bx, top: 26 + stick.y - stick.by }} />
+                <div ref={knobRef} className="absolute h-10 w-10 rounded-full border-2 border-[#1a1438] bg-[#ffd84a]/85" style={{ left: 26, top: 26 }} />
               </div>
             )}
             {control === 'volante' && (
               <div aria-hidden className="hud-panel pointer-events-none absolute left-1/2 top-[22%] -translate-x-1/2 px-3 py-1 text-[11px] font-black opacity-80">
                 Volante
                 <span className="ml-2 inline-block h-2 w-20 overflow-hidden rounded-sm bg-[#1a1438]">
-                  <span className="block h-full bg-[#ffd84a]" style={{ width: '4px', marginLeft: `${38 + inclinacion * 38}px` }} />
+                  <span ref={inclinaRef} className="block h-full bg-[#ffd84a]" style={{ width: '4px', transform: 'translateX(38px)' }} />
                 </span>
               </div>
             )}
@@ -2514,7 +2561,8 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
           <div
             ref={botonesRef}
             className="absolute right-2 z-10 flex w-[3.75rem] flex-col gap-1 pb-[env(safe-area-inset-bottom)] pr-[env(safe-area-inset-right)] box-content"
-            style={{ top: barraH + 4, bottom: 6 }}
+            // Tight to the bar and the edge so even with the nuke key the small keys keep the 44 px minimum.
+            style={{ top: barraH + 2, bottom: 2 }}
           >
             {!!hud?.nukes && (
               <TouchButton fila label={`Nuclear ×${hud.nukes}`} corto="Nuclear" {...hold('nuke')}>
@@ -2660,7 +2708,7 @@ function TouchButton({ label, corto, big, fila, active, alerta, guia, children, 
       className={`hud-touch flex flex-col items-center justify-center ${active ? 'hud-touch-on' : ''} ${down ? 'hud-touch-down' : ''} ${alerta ? 'hud-touch-alerta' : ''} ${guia ? 'hud-touch-guia' : ''} ${
         // In the single right-edge column the keys share its height (the big ones a larger share).
         fila
-          ? `min-h-0 w-full ${big ? 'flex-[1.45]' : 'flex-1'}`
+          ? `min-h-0 w-full ${big ? 'flex-[1.2]' : 'flex-1'}`
           : big
           ? 'h-20 w-20 [@media(max-height:420px)]:h-[4.5rem] [@media(max-height:420px)]:w-[4.5rem]'
           : // Short (landscape phone) screens: 48 px, then the 44 px minimum, so the column clears the radar even with the nuke key.

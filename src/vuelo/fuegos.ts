@@ -15,6 +15,7 @@
  * Coordenadas del mundo: x a la derecha, y = altitud hacia arriba.
  */
 import type { Estallido } from './misiles';
+import * as LT from './lote';
 
 const N = 900;
 
@@ -344,12 +345,20 @@ export function dibujarFuegos(g: CanvasRenderingContext2D, f: Fuegos, sx: (x: nu
   if (f.vivas <= 0) return;
   const { x, y, vx, vy, edad, vida, c1, c2, clase, tam } = f;
   const tic = Math.floor(t * 20);
+  // Si hay lote WebGL abierto (motor.ts lo abre antes de llamar), cada
+  // rectángulo va al lote (mismos píxeles, una sola drawImage al final) en vez
+  // de cientos de fillRect sueltos; sin WebGL, directo al lienzo como siempre.
+  const juntando = LT.juntando();
   let actual = -1;
   const pinta = (c: number) => {
     if (c !== actual) {
       actual = c;
-      g.fillStyle = COLORES[c];
+      if (!juntando) g.fillStyle = COLORES[c];
     }
+  };
+  const caja = (x: number, y: number, w: number, h: number) => {
+    if (juntando) LT.rect(x, y, w, h, COLORES[actual], 1);
+    else g.fillRect(x, y, w, h);
   };
   for (let k = 0; k < N; k++) {
     if (vida[k] <= 0 || edad[k] < 0) continue;
@@ -365,13 +374,13 @@ export function dibujarFuegos(g: CanvasRenderingContext2D, f: Fuegos, sx: (x: nu
       for (let j = 0; j < 20; j++) {
         if (u > 0.6 && (j + tic) & 1) continue;
         const a = (TAU * j) / 20;
-        g.fillRect(Math.round(X + Math.cos(a) * r), Math.round(Y - Math.sin(a) * r), p, p);
+        caja(Math.round(X + Math.cos(a) * r), Math.round(Y - Math.sin(a) * r), p, p);
       }
       if (u < 0.3) {
         pinta(BLANCO);
         const q = Math.round(4 * (1 - u / 0.3)) + 1;
-        g.fillRect(X - q, Y - 1, q * 2 + 1, 3);
-        g.fillRect(X - 1, Y - q, 3, q * 2 + 1);
+        caja(X - q, Y - 1, q * 2 + 1, 3);
+        caja(X - 1, Y - q, 3, q * 2 + 1);
       }
       continue;
     }
@@ -381,16 +390,16 @@ export function dibujarFuegos(g: CanvasRenderingContext2D, f: Fuegos, sx: (x: nu
       if (u < 0.3 && tam[k] >= 2) {
         // cruz con centro blanco
         pinta(c);
-        g.fillRect(X - 1, Y, 3, 1);
-        g.fillRect(X, Y - 1, 1, 3);
+        caja(X - 1, Y, 3, 1);
+        caja(X, Y - 1, 1, 3);
         pinta(BLANCO);
-        g.fillRect(X, Y, 1, 1);
+        caja(X, Y, 1, 1);
       } else if (u < 0.7) {
         pinta(c);
-        g.fillRect(X, Y, tam[k] >= 2 ? 2 : 1, tam[k] >= 2 ? 2 : 1);
+        caja(X, Y, tam[k] >= 2 ? 2 : 1, tam[k] >= 2 ? 2 : 1);
       } else if ((tic + k) & 1) {
         pinta(c);
-        g.fillRect(X, Y, 1, 1);
+        caja(X, Y, 1, 1);
       }
     } else if (cl === SAUCE) {
       // brasa con cola corta hacia atrás (de donde viene)
@@ -398,33 +407,33 @@ export function dibujarFuegos(g: CanvasRenderingContext2D, f: Fuegos, sx: (x: nu
       if (u > 0.8 && (tic + k) & 1) continue;
       pinta(c);
       const w = tam[k];
-      g.fillRect(X, Y, w, w);
+      caja(X, Y, w, w);
       const cx = Math.round(sx(x[k] - vx[k] * 0.05)), cy = Math.round(sy(y[k] - vy[k] * 0.05));
-      if (cx !== X || cy !== Y) g.fillRect(cx, cy, 1, 1);
+      if (cx !== X || cy !== Y) caja(cx, cy, 1, 1);
       if (u < 0.25) {
         pinta(BLANCO);
-        g.fillRect(X, Y, 1, 1);
+        caja(X, Y, 1, 1);
       }
     } else if (cl === CRUJE) {
       // fogonazo de un instante
       const p = tam[k];
       pinta(u < 0.5 ? c1[k] : c2[k]);
-      g.fillRect(X - p, Y, p * 2 + 1, 1);
-      g.fillRect(X, Y - p, 1, p * 2 + 1);
-      if (p >= 2 && u < 0.5) g.fillRect(X - 1, Y - 1, 3, 3);
+      caja(X - p, Y, p * 2 + 1, 1);
+      caja(X, Y - p, 1, p * 2 + 1);
+      if (p >= 2 && u < 0.5) caja(X - 1, Y - 1, 3, 3);
     } else if (cl === RASTRO) {
       if (u > 0.6 && (tic + k) & 1) continue;
       pinta(u < 0.3 ? BLANCO : u < 0.65 ? c1[k] : c2[k]);
       const w = u < 0.5 ? tam[k] : 1;
-      g.fillRect(X, Y, w, w);
+      caja(X, Y, w, w);
     } else if (cl === PURPURINA) {
       const f4 = (tic + k * 3) & 3;
       if (f4 === 3) continue;
       pinta(f4 === 2 ? BLANCO : c1[k]);
       if (f4 === 0 && u < 0.6) {
-        g.fillRect(X - 1, Y, 3, 1);
-        g.fillRect(X, Y - 1, 1, 3);
-      } else g.fillRect(X, Y, 1, 1);
+        caja(X - 1, Y, 3, 1);
+        caja(X, Y - 1, 1, 3);
+      } else caja(X, Y, 1, 1);
     }
   }
 }

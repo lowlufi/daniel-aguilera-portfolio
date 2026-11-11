@@ -61,38 +61,45 @@ const salida = (u: number) => 1 - (1 - u) * (1 - u) * (1 - u);
 
 /**
  * Draws the floating texts. `sx`/`sy` map world → screen; the x is kept
- * inside [40, vw - 40] so a pop at the edge stays readable.
+ * inside [40, vw - 40] (times `esc`) so a pop at the edge stays readable.
+ * `esc` is an integer scale (1 on phones, up to 6 on PC at far zooms) so the
+ * text keeps roughly the same CSS size whatever the camera zoom; integer only,
+ * to keep the pixel art crisp.
  */
-export function dibujarPops(g: CanvasRenderingContext2D, pops: readonly Pop[], sx: (x: number) => number, sy: (y: number) => number, vw: number, quieto = false): void {
+export function dibujarPops(g: CanvasRenderingContext2D, pops: readonly Pop[], sx: (x: number) => number, sy: (y: number) => number, vw: number, quieto = false, esc = 1): void {
   const alfa0 = g.globalAlpha;
   // Same text state the engine always left here (later code may rely on it).
   g.font = FUENTE;
   g.textAlign = 'center';
+  const margen = 40 * esc;
   for (const q of pops) {
     const u = Math.min(1, q.t / VIDA);
     const combo = q.text.includes('×') || q.text.startsWith('¡');
-    const sube = (combo ? 26 : 22) * salida(u);
-    let x = Math.round(Math.min(vw - 40, Math.max(40, sx(q.x))));
+    const sube = (combo ? 26 : 22) * esc * salida(u);
+    let x = Math.round(Math.min(vw - margen, Math.max(margen, sx(q.x))));
     let y = Math.round(sy(q.y + sube));
     // Impacto: nace 2 px arriba y cae a su sitio en tres cuadros.
-    if (!quieto && q.t < 0.05) y -= 2;
-    else if (!quieto && q.t < 0.1) y -= 1;
+    if (!quieto && q.t < 0.05) y -= 2 * esc;
+    else if (!quieto && q.t < 0.1) y -= esc;
     // Un combo tiembla 1 px un instante.
-    if (combo && !quieto && q.t > 0.05 && q.t < 0.3) x += Math.floor(q.t * 40) % 2 ? 1 : -1;
+    if (combo && !quieto && q.t > 0.05 && q.t < 0.3) x += Math.floor(q.t * 40) % 2 ? esc : -esc;
     // Se apaga en pasos de 1/4 al final.
     const a = u < 0.7 ? 1 : u < 0.8 ? 0.75 : u < 0.9 ? 0.5 : 0.25;
     g.globalAlpha = alfa0 * a;
     const blanco = q.t < 0.05 && !quieto;
     const s = texto(q.text, blanco ? '#ffffff' : q.c);
-    if (s) g.drawImage(s.c, x - (s.w >> 1), y - 10);
-    else {
+    if (s) {
+      const w = s.w * esc, h = s.h * esc;
+      g.drawImage(s.c, x - (w >> 1), y - 10 * esc, w, h);
+    } else {
       // Fuente aún cargando: el camino de siempre.
-      g.font = FUENTE;
+      g.font = esc === 1 ? FUENTE : FUENTE.replace('9px', `${9 * esc}px`);
       g.textAlign = 'center';
       g.fillStyle = TINTA;
-      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) g.fillText(q.text, x + dx, y + dy);
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) g.fillText(q.text, x + dx * esc, y + dy * esc);
       g.fillStyle = blanco ? '#ffffff' : q.c;
       g.fillText(q.text, x, y);
+      g.font = FUENTE;
     }
   }
   g.globalAlpha = alfa0;
