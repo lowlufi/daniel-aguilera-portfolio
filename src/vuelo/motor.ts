@@ -111,6 +111,8 @@ export type Hud = {
   flareMax: number;
   bombs: number;
   bombMax: number;
+  /** The emergency reserve of each weapon that ran dry: 0…1 towards its single round (0 while there is ammo). */
+  reserva: { misil: number; bomba: number; bengala: number };
   left: number;
   /** Wind at the plane, px/s (positive blows to the right). */
   wind: number;
@@ -164,7 +166,8 @@ const PART_EFFECT: Record<Parte, Partial<FV.Dano>> = {
   bodega: { arrastre: 1.2 },
 };
 const PART_NAME: Record<Parte, string> = { cola: 'la cola', ala: 'un ala', motor: 'el motor', cabina: 'la cabina', bodega: 'la bodega' };
-const LIVES = 4;
+/** Planes at the start of a game (and after a «continuar»): losing one hurts. */
+const LIVES = 3;
 /** Upgrades bought with ⭐ points between waves: each stat goes 0…5, a level costs level+1. */
 export type Mejorable = 'dano' | 'salud' | 'defensa' | 'municion';
 const NIVEL_MAX = 5;
@@ -195,18 +198,56 @@ const META_MAX = 5;
 /** Size of the reward balloons: loose ones big enough to spot from far, tied ones a bit less. */
 const PREMIO_SUELTO = 1.8;
 const PREMIO_ATADO = 1.4;
-/** Most slots a reward balloon can raise each weapon to. */
+/** Most slots a reward balloon can raise each weapon to (a fixed ceiling: no upgrade lifts it). */
 type Arma = Exclude<Premio, 'reparar' | 'especial' | 'vida' | 'nuclear'>;
+const ARMAS: readonly Arma[] = ['misil', 'bomba', 'bengala'];
 const CAP_MAX: Record<Arma, number> = { misil: 3, bomba: 3, bengala: 3 };
 const PRIZE_NAME: Record<Arma, string> = { misil: 'misil', bomba: 'bomba', bengala: 'bengala' };
-const BOMB_RELOAD = 3.2;
+const PRIZE_PLURAL: Record<Arma, string> = { misil: 'misiles', bomba: 'bombas', bengala: 'bengalas' };
+const PRIZE_ICONO: Record<Arma, string> = { misil: '🚀', bomba: '💣', bengala: '✨' };
+/*
+ * ── The economy of scarcity ──
+ * Ammunition is finite. It comes from, in order of weight:
+ *   1. the resupply when a wave is cleared (`abastecer`): full racks on the
+ *      first lap of the four maps, +2 of each weapon on the second, +1 after;
+ *   2. the reward balloons the mice carry (`maybePrize` / `catchPrize`): one
+ *      more slot of that weapon while there is room (up to CAP_MAX) and the
+ *      whole rack of it filled; about GLOBOS_OLEADA of them per wave, more
+ *      often of whatever is empty;
+ *   3. the parachute crates of the wrecks: one round of what is shortest;
+ *   4. a small drop of +1 each when a boss shows up, so the fight isn't only gun.
+ * Nothing reloads by itself, with one exception — the emergency reserve
+ * (`pasoReserva`): a weapon left at ZERO slowly gets ONE round back, never
+ * more. It is a safety net, not a supply: with it the player can always sink a
+ * frigate or shake one missile off, so no game is ever stuck without a way to
+ * win (and the gun always fires, heat allowing), but waiting for it costs
+ * 13–26 s per missile (the plane's `reload`, hangar.ts) and 20–22 s per bomb or
+ * flare, longer every wave. The ⭐ «munición» upgrade shortens it.
+ */
+/** Seconds for the emergency reserve's single bomb drop and single flare salvo. */
+const RESERVA_BOMBA = 20;
+const RESERVA_BENGALA = 22;
+/** The reserve slows down 5 % per wave (up to +50 %) and each «munición» level speeds it up 8 %. */
+const RESERVA_POR_OLEADA = 0.05;
+const RESERVA_TOPE = 1.5;
+const RESERVA_POR_NIVEL = 0.08;
+/** Balloons a wave's convoy carries on average, whatever its size (so big late waves aren't a free refill). */
+const GLOBOS_OLEADA = 4;
+/** The title screen's autopilot keeps the old quick reload: its job is to fill the sky with trails. */
+const RECARGA_ATRACCION = 2;
+/** Seconds between two flare salvos. */
+const FLARE_CD = 2;
+/** Of the eight flares of a salvo, the ones that actually pull seekers (the rest are the show). */
+const SALVA_CEBOS = 2;
+/** «Continuar» after losing: how many times a game can be picked up again. */
+const CONTINUACIONES_MAX = 2;
 /** How much faster than its catalogue value every gun heats up (hard mode). */
 const CALOR_METRALLA = 2.2;
 /** Special upgrades from a downed fighter's golden balloon. */
 type Mejora = 'doble' | 'escudo' | 'cohetes' | 'chorrillana' | 'bombas' | 'bengalas' | 'furia' | 'iman' | 'lluvia';
 const MEJORA: Record<Mejora, { nombre: string; t: number }> = {
   doble: { nombre: 'Metralla doble sin calentarse', t: 20 },
-  escudo: { nombre: 'Escudo de burbuja', t: 10 },
+  escudo: { nombre: 'Escudo de burbuja', t: 6 },
   cohetes: { nombre: 'Misiles sin fin', t: 15 },
   chorrillana: { nombre: 'Chorrillana: misil triple', t: 10 },
   bombas: { nombre: 'Bombas ilimitadas', t: 15 },
@@ -245,7 +286,6 @@ const LOCK_CONO_MANTIENE = 0.8;
 const LOCK_ALCANCE = 1100;
 /** The trip to a new map: seconds of autopilot, with the nitro lit one second in. */
 const TRANS_T = 3.4;
-const FLARE_RELOAD = 5;
 /** Highest altitude the plane can fly: a tall sky, taller than the screen. */
 const CEIL = 3000;
 /** Freezing near the ceiling: where the cold starts, how fast the ice grows and melts. */
@@ -313,7 +353,7 @@ const datoDe = (m: Mapa) => DATOS[m][Math.floor(Math.random() * DATOS[m].length)
 const SIGUIENTE: Record<Mapa, Mapa> = { valle: 'oceano', oceano: 'valparaiso', valparaiso: 'tormenta', tormenta: 'valle' };
 const NOMBRE_MAPA: Record<Mapa, string> = { valle: 'San Antonio', oceano: 'el mar de San Antonio', valparaiso: 'los cerros de Valparaíso', tormenta: 'la tormenta: solo cazas' };
 /** Most planes the player can bank. */
-const MAX_VIDAS = 5;
+const MAX_VIDAS = 3;
 /** End of the pantry's island on the sea map; past it there's only water. */
 const ISLA = 150;
 const islandAt = (x: number) => (x < 110 ? 30 : x < ISLA ? OC.NIVEL_MAR + (30 - OC.NIVEL_MAR) * (1 - (x - 110) / (ISLA - 110)) : OC.NIVEL_MAR);
@@ -548,6 +588,8 @@ export type Resumen = {
   dato: string;
   /** Planes or bombs this wave unlocked in the hangar. */
   nuevos?: string[];
+  /** The resupply for clearing the wave: rounds of each weapon handed over (3 = full racks). */
+  abasto?: number;
 };
 /** A small optional goal for the current wave. */
 type MisionId = 'despensa' | 'combo3' | 'misiles' | 'cazas' | 'piezas';
@@ -571,6 +613,32 @@ type Say = { text: string; t: number; x: number; y: number };
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a);
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+/* ── Pressure: the one difficulty dial ───────────────────────────────────── */
+
+/** Where the pressure tops out, and how low the silent help can pull it on the first waves. */
+export const PRESION_MAX = 3.2;
+export const PRESION_MIN = 0.88;
+/** Most fighters one wave brings in all (the wave's own plus the extras): past this a wave only gets longer, not harder. */
+const CAZAS_POR_OLEADA = 16;
+/**
+ * How hard the game pushes back, as ONE number: 1 on the first wave with a bare
+ * home plane, about 2 around wave 12–15, up to PRESION_MAX late with everything
+ * bought. It grows with the wave (+7 % each) AND with how strong the player
+ * has become (`poder` 0…1: ⭐ upgrades bought, slots won from balloons, a
+ * better plane out of the hangar: up to +35 %), and the silent help after
+ * losing planes (`ayuda` 0…1) eases it up to 12 %, less every wave and not at
+ * all from wave 13 on.
+ *
+ * Everything that scales the enemy reads this (inside the game: `presion()`),
+ * so there is one curve to tune: vehicle toughness, their rate of fire and
+ * speed, the mix of the convoy and how many fighters come.
+ */
+export function factorPresion(oleada: number, poder = 0, ayuda = 0): number {
+  const w = Math.max(0, oleada - 1);
+  const alivio = 1 - 0.12 * clamp(ayuda, 0, 1) * Math.max(0, 1 - w / 12);
+  return clamp((1 + 0.07 * w) * (1 + 0.35 * clamp(poder, 0, 1)) * alivio, PRESION_MIN, PRESION_MAX);
+}
 /**
  * Keeps in `a` only what passes `ok`, in place (same order, `ok` called once
  * per item): the per-substep clean-ups (~20 lists, 120 times a second) used to
@@ -611,6 +679,19 @@ export type SavedGame = {
   cap?: Record<Arma, number>;
   /** Written by hard mode (racks of 1): without it, `cap` comes from an old save and is ignored. */
   duro?: true;
+  /**
+   * Economy version. 2 = scarcity: `cap` holds only the plane's own load plus
+   * slots won from balloons (never above CAP_MAX), and `mun`/`coraza` are kept.
+   * Missing = an older hard-mode save, whose `cap` also counted one slot per
+   * «munición» level: start() takes those back out.
+   */
+  eco?: 2;
+  /** Rounds in each rack when the wave began (missing: full racks). */
+  mun?: Record<Arma, number>;
+  /** Armour plates left (missing: as many as the «salud» level). */
+  coraza?: number;
+  /** Times this game has already been picked up after losing (missing: 0). */
+  continuaciones?: number;
   bridges?: [number, number][];
   mapa?: Mapa;
   puntosMejora?: number;
@@ -1052,6 +1133,10 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     flares: 3,
     /** Weapon slots (grow with reward balloons) and bombs in the bay. */
     cap: { misil: 1, bomba: 1, bengala: 1 } as Record<Arma, number>,
+    /** Rounds in each rack when the wave began: what a resumed game gets back. */
+    ckMun: { misil: 1, bomba: 1, bengala: 1 } as Record<Arma, number>,
+    /** Times this game has been picked up again after losing (CONTINUACIONES_MAX at most). */
+    continuaciones: 0,
     bombAmmo: 2,
     bombReloadT: 0,
     /** Reward balloons: tied to enemies (by id) and floating free. */
@@ -1121,6 +1206,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     tonelT: 0,
     tonelCd: 0,
     tonelUlt: -9,
+    /** Loops flown in a row without downing anything: each one pays less (200, 100, 50, 0). */
+    rizosSeguidos: 0,
     giroAcc: 0,
     giroQuieto: 0,
     tonelWasDown: false,
@@ -1183,7 +1270,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     lockT: 0,
     vaporT: 0,
     shells: [] as Shell[],
-    flareBodies: [] as (Cuerpo & { tipo: HG.BengalaTipo })[],
+    /** The player's flares in the air; `cebo` marks the ones of a salvo that can fool a seeker. */
+    flareBodies: [] as (Cuerpo & { tipo: HG.BengalaTipo; cebo?: boolean })[],
     puffs: [] as Puff[],
     shards: [] as Shard[],
     crates: [] as Crate[],
@@ -1222,6 +1310,10 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     /** Flares the enemy pops to shake off the player's missiles, and each flyer's cooldown (by object). */
     bengalasR: [] as (Cuerpo & { t: number })[],
     bengalaCd: new Map<object, number>(),
+    /** Flare bursts each enemy flyer has left (by object, set the first time it needs one): they run out. */
+    bengalaStock: new WeakMap<object, number>(),
+    /** Guns fired from outside the camera: a blink at that edge of the screen while `t` lasts. */
+    avisosBorde: [] as { x: number; y: number; t: number }[],
     /** Phones: the gun fires by itself at whatever is in the sights. */
     autoGun: false,
     /** The storm clears halfway through its wave: 0 = full storm, 1 = clear moonlit night. */
@@ -1418,8 +1510,12 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     if (s.hielo > 0.5) a.push({ k: 'hielo', t: s.congelado ? 'Congelado: baja' : 'Hielo: baja', nivel: 'ambar' });
     if (s.nitroQuemado) a.push({ k: 'nitro', t: 'Nitro recalentado', nivel: 'ambar' });
     if (s.hot) a.push({ k: 'metralla', t: 'Metralla caliente', nivel: 'ambar' });
-    if (!s.despegue && s.ammo < 1) a.push({ k: 'misiles', t: 'Sin misiles', nivel: 'ambar' });
-    if (!s.despegue && s.flares <= 0) a.push({ k: 'bengalas', t: 'Sin bengalas', nivel: 'ambar' });
+    // Out of something: one line that names it and says where more comes from.
+    if (!s.despegue) {
+      const sin = ARMAS.filter((k) => municion(k) < 1).map((k) => PRIZE_PLURAL[k]);
+      if (sin.length === ARMAS.length) a.push({ k: 'municion', t: 'Sin munición: metralla y globos', nivel: 'ambar' });
+      else if (sin.length) a.push({ k: 'municion', t: `Sin ${sin.join(' ni ')}: atrapa globos`, nivel: 'ambar' });
+    }
     return a;
   }
   /**
@@ -1584,6 +1680,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     s.eyectados = [];
     s.radio = null;
     s.bengalaCd.clear();
+    s.bengalaStock = new WeakMap();
+    s.avisosBorde = [];
     s.bigQueue = [];
     s.jefe = null;
     s.spaceT = 0;
@@ -1647,15 +1745,16 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     FV.fijarDano(s.plane, FV.SANO);
     s.inv = 1.5;
     s.dead = false;
-    s.cap = { misil: s.spec.rack, bomba: s.spec.bombRack, bengala: s.spec.flareRack };
-    s.ammo = s.cap.misil;
-    s.bombAmmo = s.cap.bomba;
-    s.reloadT = 0;
+    // The plane's own small load, with the pilot's favourite weapon never below two (hangar.ts).
+    s.cap = HG.cargaInicial(s.spec, id);
+    rellenarRack();
     s.fireT = 0;
     s.bombT = 0;
-    s.bombReloadT = 0;
-    s.flares = s.cap.bengala;
-    s.flareT = 0;
+    s.flareCd = 0;
+    s.rizosSeguidos = 0;
+    s.tonelUlt = -9;
+    s.continuaciones = 0;
+    presionEn = -9;
     s.score = 0;
     s.kills = 0;
     s.wave = 0;
@@ -1668,7 +1767,9 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       // Pick the saved game back up: same state, the wave starts again.
       s.score = from.score;
       s.kills = from.kills;
-      s.lives = from.lives;
+      // Saves from before the scarcity economy could bank 4 or 5 planes.
+      s.lives = clamp(Math.round(from.lives), 1, MAX_VIDAS);
+      s.continuaciones = clamp(Math.round(from.continuaciones ?? 0) || 0, 0, CONTINUACIONES_MAX);
       s.meta = from.meta;
       // A boss that was on when the game was saved hasn't been beaten: it comes again.
       const bossOn = from.bossFor >= from.wave;
@@ -1687,15 +1788,28 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       s.enValpo = !!from.enValpo;
       s.puntosMejora = from.puntosMejora ?? 0;
       if (from.niv) for (const k of Object.keys(s.niv) as Mejorable[]) s.niv[k] = clamp(Math.round(from.niv[k] || 0), 0, NIVEL_MAX);
-      aplicarMunicion();
-      s.coraza = s.niv.salud;
+      // Armour: what was left when it was saved; older saves (no field) get it whole.
+      s.coraza = clamp(Math.round(from.coraza ?? s.niv.salud) || 0, 0, s.niv.salud);
       s.costa = s.enValpo ? 1 : 0;
       for (const [x, y, r] of from.craters) crater(x, y, r);
       for (const [x0, x1] of from.bridges ?? []) bridge(x0, x1);
       // Only hard-mode saves carry a trustworthy cap: older ones would bring back racks of 3.
       if (from.cap && from.duro) {
-        for (const k of ['misil', 'bomba', 'bengala'] as Arma[]) s.cap[k] = clamp(Math.round(from.cap[k] || 0), s.cap[k], capMax(k));
-        rellenarRack();
+        for (const k of ARMAS) {
+          const guardado = Math.round(from.cap[k] || 0);
+          // Before the scarcity economy every plane's rack was 1 and each «munición» level
+          // added a slot: what is left after taking those out are the slots won from
+          // balloons, and they go on top of this plane's new load. Never above CAP_MAX.
+          const quiere = from.eco === 2 ? guardado : s.cap[k] + Math.max(0, guardado - 1 - s.niv.municion);
+          s.cap[k] = clamp(quiere, s.cap[k], capMax(k));
+        }
+      }
+      // Racks as the wave began (a save without them — older, or after a «continuar» — comes full).
+      rellenarRack();
+      if (from.mun && from.eco === 2) {
+        s.ammo = clamp(Math.round(from.mun.misil) || 0, 0, s.cap.misil);
+        s.bombAmmo = clamp(Math.round(from.mun.bomba) || 0, 0, s.cap.bomba);
+        s.flares = clamp(Math.round(from.mun.bengala) || 0, 0, s.cap.bengala);
       }
     }
     nextWave();
@@ -1752,6 +1866,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     writeSave({
       v: 1, pilot: s.piloto, avion: s.spec.id, bomba: s.bomba, wave: s.wave, score: s.ckScore, kills: s.ckKills, lives: s.lives, lost: [...s.lost], cap: { ...s.cap }, duro: true, bridges: viaja ? [] : s.bridges,
       meta: s.meta, bossFor: s.bossFor, bossCount: s.bossCount, jefeFor: s.jefeFor, craters: viaja ? [] : s.craters, puntosMejora: s.puntosMejora, niv: { ...s.niv }, mapa: s.toMapa || s.mapa, enValpo: s.toMapa === 'oceano' ? false : s.enValpo, at: Date.now(),
+      // The wave restarts when the game is picked up: it gets the racks it began with, not the spent ones.
+      eco: 2, mun: { ...s.ckMun }, coraza: s.coraza, continuaciones: s.continuaciones,
     });
   }
 
@@ -1824,11 +1940,15 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
 
   function nextWave() {
     s.wave++;
+    // A new wave: the pressure is worked out again before the convoy is drawn up.
+    presionEn = -9;
     if (!s.attract && s.mode === 'play') celebrar(HG.registrar({ oleada: s.wave }));
     s.queue = waveList(s.wave);
     // What a resumed game gets back: the score as the wave began.
     s.ckScore = s.score;
     s.ckKills = s.kills;
+    s.ckMun = { misil: s.ammo, bomba: s.bombAmmo, bengala: s.flares };
+    s.rizosSeguidos = 0;
     s.airQueue = AE.elegirAereos(s.wave, Math.random, s.plane.y);
     s.waveStartT = s.t;
     s.deathsWave = 0;
@@ -1841,12 +1961,13 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       precalentarTransicion(s.toMapa as MapaId, view.vw, view.vh);
     }
     s.bigQueue = s.mapa === 'oceano' ? [] : G.elegirGrandes(s.wave, Math.random);
-    s.fighterQueue = s.mapa === 'oceano' ? Math.max(1, CZ.cuantos(s.wave)) : CZ.cuantos(s.wave);
     // Later laps: extra fighters and a second air raid on top of the wave's own.
     const vuelta = Math.floor((s.wave - 1) / 4);
-    if (vuelta > 0 && s.wave >= 3) s.fighterQueue += vuelta;
+    s.fighterQueue = cazasDeLaOleada(s.mapa === 'oceano' ? 1 : 0);
     if (vuelta > 0) s.airQueue.push(...AE.elegirAereos(s.wave, Math.random, s.plane.y).slice(0, 2 * vuelta));
-    s.fighterT = rand(7, 12);
+    // The first ones show up sooner as the pressure rises (7–12 s into the wave at first, 4–7 s late on);
+    // on the learning waves the convoy comes first.
+    s.fighterT = s.wave < 3 ? rand(14, 18) : rand(7, 12) / clamp(presion(), 1, 1.8);
     if (s.mapa === 'tormenta') prepararTormenta();
     s.bigT = rand(3, 6);
     s.airT = rand(4, 7);
@@ -1857,30 +1978,78 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     save();
   }
 
-  /** Every full round of the four maps brings a bigger crowd: +35% per lap. */
+  /**
+   * Every full round of the four maps brings a bigger crowd: +35% per lap, and
+   * up to +15 % more against a player who has grown strong.
+   */
   function masPorVuelta(n: number) {
-    return 1 + 0.35 * Math.floor((n - 1) / 4);
+    return (1 + 0.35 * Math.floor((n - 1) / 4)) * (1 + 0.15 * poder());
+  }
+  /**
+   * Fighters on top of the wave's own (cazas.ts): two more per lap of the four
+   * maps and up to two more for a strong player. None before wave 3.
+   */
+  function cazasExtra() {
+    return s.wave >= 3 ? 2 * Math.floor((s.wave - 1) / 4) + Math.round(2 * poder()) : 0;
+  }
+  /**
+   * The fighters a wave brings in all: the wave's own (cazas.ts, at least `minimo`)
+   * plus the extra ones, never more than CAZAS_POR_OLEADA: past that a wave
+   * would only get longer, not harder.
+   */
+  function cazasDeLaOleada(minimo: number) {
+    return Math.min(CAZAS_POR_OLEADA, Math.max(minimo, CZ.cuantos(s.wave)) + cazasExtra());
+  }
+  /**
+   * Fighters in the air at once: enough to be a dogfight, few enough to read on a
+   * phone with one missile and one flare on the rack (and to draw at 90–120 fps):
+   * 2 on the first waves, 3 from wave 5, 4 from wave 9, 5 from wave 14, and one
+   * more against a player the pressure already counts as strong. Never over 6.
+   */
+  function maxCazas() {
+    const vuelta = Math.floor((s.wave - 1) / 4);
+    if (s.mapa === 'tormenta') return 3 + Math.min(2, vuelta);
+    const base = s.wave < 5 ? 2 : s.wave < 9 ? 3 : s.wave < 14 ? 4 : 5;
+    return Math.min(6, base + (presion() >= 2.4 ? 1 : 0));
+  }
+  /**
+   * A wave's own fighter. Against a strong player (see `veterania`) the mouse
+   * flies as if it came a few waves later and takes a little more punishment
+   * (up to +50 %), but on the airframe of the real wave: the better planes
+   * still arrive when they should.
+   */
+  function nuevoCaza(x: number, y: number, haciaDerecha: boolean): CZ.Caza {
+    const vet = veterania();
+    const f = CZ.crear(x, y, haciaDerecha, s.wave + vet * 2.5, false, false, CZ.modeloPorOleada(s.wave));
+    f.hp = f.hpMax = f.hpMax * (1 + 0.25 * vet);
+    return f;
   }
 
   function waveList(n: number): VehiculoTipo[] {
     if (s.mapa === 'tormenta') return []; // only fighters up here
+    // The convoys stop growing where the frame rate would suffer (50 / 44 / 40), so from
+    // there on the pressure goes into what they are made of: 0 → 1, more tanks, SAMs and frigates.
+    const duro = clamp((presion() - 1.2) / 1.2, 0, 1);
     if (s.mapa === 'valparaiso') {
       // On the hills: downhill bikers, trolleybuses and the usual convoy.
       const count = Math.min(44, Math.round((5 + n * 2) * masPorVuelta(n)));
       const pool: VehiculoTipo[] = ['bici', 'bici', 'trolebus', 'jeep', 'camion', 'tanque', 'sam'];
-      return Array.from({ length: count }, () => pool[Math.floor(Math.random() * Math.min(pool.length, 4 + Math.floor(n / 2)))]);
+      const abiertos = Math.min(pool.length, 4 + Math.floor(n / 2));
+      return Array.from({ length: count }, () =>
+        abiertos === pool.length && Math.random() < 0.3 * duro ? (Math.random() < 0.5 ? 'tanque' : 'sam') : pool[Math.floor(Math.random() * abiertos)],
+      );
     }
     if (s.mapa === 'oceano') {
       // At sea: speedboats and missile frigates.
       const count = Math.min(40, Math.round((4 + n * 1.8) * masPorVuelta(n)));
-      return Array.from({ length: count }, () => (Math.random() < Math.min(0.55, 0.25 + n * 0.04) ? 'fragata' : 'lancha'));
+      return Array.from({ length: count }, () => (Math.random() < Math.min(0.55 + 0.2 * duro, 0.25 + n * 0.04 + 0.1 * duro) ? 'fragata' : 'lancha'));
     }
     const count = n === 1 ? 4 : Math.min(50, Math.round((5 + n * 2.2) * masPorVuelta(n)));
     const w: Partial<Record<VehiculoTipo, number>> =
       n === 1 ? { jeep: 0.6, micro: 0.4 } :
       n === 2 ? { jeep: 0.3, micro: 0.2, portuario: 0.3, tanque: 0.2 } :
       n === 3 ? { jeep: 0.25, micro: 0.15, portuario: 0.3, tanque: 0.3 } :
-      { jeep: 0.2, micro: 0.12, portuario: 0.26, tanque: 0.24, sam: 0.18 };
+      { jeep: 0.2 - 0.1 * duro, micro: 0.12 - 0.07 * duro, portuario: 0.26 - 0.06 * duro, tanque: 0.24 + 0.11 * duro, sam: 0.18 + 0.12 * duro };
     const out: VehiculoTipo[] = [];
     for (let i = 0; i < count; i++) {
       let r = Math.random();
@@ -1917,10 +2086,16 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     if (reason === 'avion') s.lives = 0;
     s.mode = 'over';
     S.callar();
-    // From wave 2 on, a lost game can carry on from the same wave (score back to 0).
+    // From wave 2 on, a lost game can carry on from the same wave, CONTINUACIONES_MAX times
+    // at most: the score goes back to 0 and the ⭐ not yet spent are lost, but the levels
+    // bought and the slots won stay (a bare plane against a late wave would be a dead end).
+    // With no `mun` the racks come full, and the armour whole.
     writeSave(
-      s.wave >= 2
-        ? { v: 1, pilot: s.piloto, avion: s.spec.id, bomba: s.bomba, wave: s.wave, score: 0, kills: 0, lives: LIVES, lost: [], cap: { ...s.cap }, duro: true, bridges: s.bridges, meta: META_MAX, bossFor: s.bossFor, bossCount: s.bossCount, craters: s.craters, mapa: s.mapa, enValpo: s.enValpo, jefeFor: s.jefeFor, at: Date.now() }
+      s.wave >= 2 && s.continuaciones < CONTINUACIONES_MAX
+        ? {
+            v: 1, pilot: s.piloto, avion: s.spec.id, bomba: s.bomba, wave: s.wave, score: 0, kills: 0, lives: LIVES, lost: [], cap: { ...s.cap }, duro: true, eco: 2, bridges: s.bridges, meta: META_MAX,
+            bossFor: s.bossFor, bossCount: s.bossCount, craters: s.craters, mapa: s.mapa, enValpo: s.enValpo, jefeFor: s.jefeFor, puntosMejora: 0, niv: { ...s.niv }, continuaciones: s.continuaciones + 1, at: Date.now(),
+          }
         : null,
     );
     const record = s.score > s.best;
@@ -2106,31 +2281,57 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   const flyingNow = () => s.mode === 'play' && !s.dead;
 
   /**
+   * Aerobatics only pay while a wave is on: not in the break between waves (the
+   * shop holds it open with a clean sky), nor on the trip to another map.
+   */
+  const acrobaciaPaga = () => s.phase === 'wave' && s.transT <= 0 && !s.tienda && !s.attract;
+
+  /**
    * The barrel roll (R / 🌀): a quick full roll that throws off guided missiles
-   * close by (half the time) and gives a blink of invulnerability.
+   * close by (about one in three) and gives a blink of invulnerability. It only
+   * scores when it dodged something: a missile after the plane or gunfire within
+   * 160 px. Two paid rolls in a row are a «doble tonel».
    */
   function tonel() {
     if (s.tonelCd > 0 || s.despegue || s.congelado) return;
     const p = s.plane;
     s.tonelT = 0.55;
     s.tonelCd = 1.4;
-    s.inv = Math.max(s.inv, 0.35);
+    s.inv = Math.max(s.inv, 0.25);
+    // What was coming, counted before the roll shakes any of it off.
+    let amenaza = false;
     let esquivados = 0;
     for (const sh of s.shots) {
-      if (sh.enemy && sh.tgt === p && sh.m.guiado && hyp(sh.m.x - p.x, sh.m.y - p.y) < 160 && Math.random() < 0.5) {
+      if (!sh.enemy || sh.tgt !== p || sh.m.t < 0) continue;
+      const d = hyp(sh.m.x - p.x, sh.m.y - p.y);
+      if (d < 160) amenaza = true;
+      if (sh.m.guiado && d < 90 && Math.random() < 0.3) {
         sh.m.guiado = false;
         esquivados++;
       }
     }
-    const doble = s.t - s.tonelUlt < 1.3;
-    s.tonelUlt = s.t;
-    const pts = doble ? 150 : 50;
+    if (!amenaza) amenaza = s.proy.some((b) => hyp(b.x - p.x, b.y - p.y) < 160) || s.shells.some((b) => hyp(b.x - p.x, b.y - p.y) < 160);
+    const paga = acrobaciaPaga() && (esquivados > 0 || amenaza);
+    // The window is wider than the roll's own cooldown (1.4 s), and only paid rolls count
+    // towards it: a «doble» is two real dodges back to back, not two rolls in an empty sky.
+    const doble = paga && s.t - s.tonelUlt < 2.2;
+    if (paga) s.tonelUlt = s.t;
+    const pts = !paga ? 0 : doble ? 150 : 50;
     s.score += pts;
-    pop(p.x, p.y + 22, doble ? `🌀 ¡Doble tonel! +${pts}` : esquivados ? `🌀 ¡Tonel! Esquivaste ${esquivados}` : `🌀 ¡Tonel! +${pts}`, '#7ad8ff');
+    pop(
+      p.x, p.y + 22,
+      doble ? `🌀 ¡Doble tonel! +${pts}` : esquivados ? `🌀 ¡Tonel! Esquivaste ${esquivados}${pts ? ` · +${pts}` : ''}` : pts ? `🌀 ¡Tonel! +${pts}` : '🌀 ¡Tonel!',
+      '#7ad8ff',
+    );
     if (!s.attract) AB.uf();
   }
 
-  /** Counts full loops (360° of pitch) and pays for them; a hesitant pull resets it. */
+  /**
+   * Counts full loops (360° of pitch) and pays for them while a wave is on and
+   * there is someone to fight; a hesitant pull resets it. Loops in a row without
+   * downing anything pay less each time (200, 100, 50, then nothing), and only a
+   * loop that pays cools the nitro.
+   */
   function acrobacias(dt: number) {
     const p = s.plane;
     s.tonelT = Math.max(0, s.tonelT - dt);
@@ -2147,16 +2348,74 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     }
     if (Math.abs(s.giroAcc) >= Math.PI * 2) {
       s.giroAcc = 0;
-      s.score += 200;
-      s.nitroCd = Math.max(0, s.nitroCd - 2);
-      pop(p.x, p.y + 24, '🔄 ¡Rizo! +200', P.gold);
+      const hayEnemigos = s.cars.length > 0 || s.fighters.length > 0 || s.aereos.length > 0 || !!s.jefe || s.gigantes.some((u) => u.viva);
+      const pts = acrobaciaPaga() && hayEnemigos ? ([200, 100, 50][s.rizosSeguidos] ?? 0) : 0;
+      if (pts > 0) {
+        s.rizosSeguidos++;
+        s.score += pts;
+        s.nitroCd = Math.max(0, s.nitroCd - 2);
+      }
+      pop(p.x, p.y + 24, pts ? `🔄 ¡Rizo! +${pts}` : '🔄 ¡Rizo!', P.gold);
       if (!s.attract) AB.uf();
     }
   }
   /** Damage multiplier from the «daño» upgrade. */
   const danoMul = () => 1.35 * (1 + 0.15 * s.niv.dano) * (s.boost === 'furia' ? 2 : 1);
-  /** Most slots a weapon can have: the base cap plus the «munición» upgrade. */
-  const capMax = (k: Arma) => CAP_MAX[k] + s.niv.municion;
+  /** Most slots a weapon can have: a fixed ceiling. Slots only come from the mice's balloons. */
+  const capMax = (k: Arma) => CAP_MAX[k];
+
+  /**
+   * How strong the player has become, 0…1: half of it the ⭐ levels bought
+   * (firepower counts whole, armour and defence half, so buying survival isn't
+   * punished as much), 30 % the slots won from balloons on top of the plane's own
+   * load, 20 % flying something better than the pilot's home plane.
+   */
+  function poder(): number {
+    const n = s.niv;
+    const estrellas = (n.dano + n.municion + 0.5 * (n.salud + n.defensa)) / (3 * NIVEL_MAX);
+    const base = HG.cargaInicial(s.spec, s.piloto);
+    let ganadas = 0;
+    for (const k of ARMAS) ganadas += Math.max(0, s.cap[k] - base[k]);
+    const avion = CASA[s.piloto] === s.spec.id ? 0 : HG.rangoAvion(s.spec.id);
+    return clamp(0.5 * estrellas + 0.3 * Math.min(1, ganadas / 4) + 0.2 * avion, 0, 1);
+  }
+  /**
+   * THE difficulty dial (see `factorPresion`): 1 on wave 1 with a bare plane,
+   * up to PRESION_MAX. Read it wherever the enemy should scale — toughness,
+   * rate of fire, speed, numbers, how clever or bold the AI is — instead of
+   * making up another formula from `s.wave`. Cheap: worked out twice a second.
+   */
+  let presionMemo = 1;
+  let poderMemo = 0;
+  let presionEn = -9;
+  function presion(): number {
+    if (Math.abs(s.t - presionEn) > 0.5) {
+      presionEn = s.t;
+      poderMemo = poder();
+      presionMemo = factorPresion(s.wave, poderMemo, s.ayuda);
+    }
+    return presionMemo;
+  }
+  /**
+   * How far the pressure is past the learning waves: 0 on waves 1–3 with a bare
+   * plane (pressure up to 1.2), about 0.4 at wave 10, 0.8 at wave 15, up to 2 with
+   * everything bought. For what must stay as it is early on and only grow later,
+   * where the wave-based curves of the modules have already flattened out: the
+   * hull of flyers, fighters and flying bosses, the fighters' skill, how fast
+   * the next enemy arrives.
+   */
+  function veterania(): number {
+    return Math.max(0, presion() - 1.2);
+  }
+  /**
+   * Extra AI level for the ground vehicles (ia.ts adds it to `nivelIA`): 0…0.2
+   * with the player's own strength, halved by the silent help. A bare plane gets
+   * the wave's mice; a loaded one gets them a little sharper.
+   */
+  function agudeza(): number {
+    presion();
+    return 0.2 * poderMemo * (1 - 0.5 * clamp(s.ayuda, 0, 1));
+  }
   /** Something new in the hangar: a cheer, and the names go on the wave card. */
   function celebrar(nuevos: string[]) {
     s.nuevos = [...s.nuevos, ...nuevos];
@@ -2166,22 +2425,25 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   }
   /**
    * The hangar between waves (or before the first): swaps the airframe in
-   * place, keeping position and speed. A fresh plane: whole, with full racks.
+   * place, keeping position and speed. The slots won from balloons carry over
+   * on top of the new plane's own load, and so does whatever was already spent:
+   * swapping planes is not a free refill.
    */
   function cambiarAvion(id: ModeloAvion, bomba?: BombaTipo) {
     if (!HG.avionLibrePara(id, s.piloto)) return false;
     if (id !== s.spec.id) {
-      const viejo = s.spec;
+      const antes = HG.cargaInicial(s.spec, s.piloto);
+      const faltan: Record<Arma, number> = { misil: s.cap.misil - s.ammo, bomba: s.cap.bomba - s.bombAmmo, bengala: s.cap.bengala - s.flares };
       s.spec = { ...HG.especDe(id), pilot: NOMBRE[s.piloto] };
-      // Slots won from crates carry over; the rack itself is the new plane's.
-      const extra = (k: Arma, base: number) => Math.max(0, s.cap[k] - base - s.niv.municion);
-      s.cap = {
-        misil: s.spec.rack + s.niv.municion + extra('misil', viejo.rack),
-        bomba: s.spec.bombRack + s.niv.municion + extra('bomba', viejo.bombRack),
-        bengala: s.spec.flareRack + s.niv.municion + extra('bengala', viejo.flareRack),
-      };
-      for (const k of ['misil', 'bomba', 'bengala'] as Arma[]) s.cap[k] = Math.min(s.cap[k], capMax(k));
+      const ahora = HG.cargaInicial(s.spec, s.piloto);
+      for (const k of ARMAS) s.cap[k] = Math.min(capMax(k), ahora[k] + Math.max(0, s.cap[k] - antes[k]));
       rellenarRack();
+      s.ammo = Math.max(0, s.cap.misil - Math.max(0, faltan.misil));
+      s.bombAmmo = Math.max(0, s.cap.bomba - Math.max(0, faltan.bomba));
+      s.flares = Math.max(0, s.cap.bengala - Math.max(0, faltan.bengala));
+      // Still between waves: this is the load the wave will start (and be resumed) with.
+      if (s.phase === 'break') s.ckMun = { misil: s.ammo, bomba: s.bombAmmo, bengala: s.flares };
+      presionEn = -9;
       // Damage carries over to the parts the new plane also has: no free repair by swapping.
       s.lost = s.lost.filter((q) => s.spec.parts.includes(q));
       s.hp = s.spec.parts.length + 1 - s.lost.length;
@@ -2206,9 +2468,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     };
   }
   /**
-   * Fills a weapon's rack (all three without `kind`) and restarts its reload
-   * timer: a refill never leaves a half-done reload that would finish the next
-   * shot almost at once.
+   * Fills a weapon's rack (all three without `kind`) and restarts its
+   * emergency-reserve timer.
    */
   function rellenarRack(kind?: Arma) {
     if (!kind || kind === 'misil') {
@@ -2224,14 +2485,101 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       s.flareT = 0;
     }
   }
-  /** The «munición» level's floor for each weapon's rack (and fills them); used when loading. */
-  function aplicarMunicion() {
-    s.cap = {
-      misil: Math.max(s.cap.misil, s.spec.rack + s.niv.municion),
-      bomba: Math.max(s.cap.bomba, s.spec.bombRack + s.niv.municion),
-      bengala: Math.max(s.cap.bengala, s.spec.flareRack + s.niv.municion),
-    };
-    rellenarRack();
+  /** Rounds in a weapon's rack right now, and adding to them (never above its slots). */
+  const municion = (k: Arma) => (k === 'misil' ? s.ammo : k === 'bomba' ? s.bombAmmo : s.flares);
+  function sumarMunicion(k: Arma, n: number) {
+    const antes = municion(k);
+    const v = Math.min(s.cap[k], antes + n);
+    if (k === 'misil') s.ammo = v;
+    else if (k === 'bomba') s.bombAmmo = v;
+    else s.flares = v;
+    return v - antes;
+  }
+  /** The weapon shortest of rounds (emptiest rack first; on a tie, the one with fewer slots), or null if all are full. */
+  function armaEscasa(): Arma | null {
+    let mejor: Arma | null = null;
+    let nota = Infinity;
+    for (const k of ARMAS) {
+      if (municion(k) >= s.cap[k]) continue;
+      const v = municion(k) / s.cap[k] + 0.01 * (s.cap[k] / capMax(k));
+      if (v < nota) {
+        nota = v;
+        mejor = k;
+      }
+    }
+    return mejor;
+  }
+  /**
+   * A resupply: up to `n` rounds of each weapon (never above its slots).
+   * Returns how many rounds actually went in.
+   */
+  function abastecer(n: number) {
+    let total = 0;
+    for (const k of ARMAS) total += sumarMunicion(k, n);
+    return total;
+  }
+  /** Rounds of each weapon handed over for clearing a wave: full racks on the first lap of the maps, then 2, then 1. */
+  const abastoDeOleada = (oleada: number) => Math.max(1, CAP_MAX.misil - Math.floor((oleada - 1) / 4));
+  /** A boss shows up: one round of each weapon dropped in, so the fight isn't gun only. */
+  function abastoJefe() {
+    if (s.attract) return;
+    if (abastecer(1) > 0) {
+      later(() => pop(s.plane.x, s.plane.y + 34, '📦 ¡Munición para la jefa! +1 de cada arma', '#9ad8ff'), 900);
+      AB.armaRecargada('misil');
+    }
+  }
+  /** How much longer (or shorter) the emergency reserve takes: slower every wave, quicker with «munición». */
+  const reservaMul = () => Math.min(RESERVA_TOPE, 1 + RESERVA_POR_OLEADA * Math.max(0, s.wave - 1)) * (1 - RESERVA_POR_NIVEL * s.niv.municion);
+  /** Seconds the emergency reserve takes for each weapon right now. */
+  const reservaT = (k: Arma) => (k === 'misil' ? s.spec.reload : k === 'bomba' ? RESERVA_BOMBA : RESERVA_BENGALA) * reservaMul();
+  /**
+   * The emergency reserve (see «The economy of scarcity» at the top): a weapon
+   * at zero gets ONE round back after a long wait; with any round left its
+   * timer stays at zero. The title screen's autopilot reloads quickly instead.
+   */
+  function pasoReserva(dt: number) {
+    if (s.attract) {
+      s.reloadT += dt;
+      if (s.reloadT >= RECARGA_ATRACCION) {
+        s.reloadT = 0;
+        abastecer(1);
+      }
+      return;
+    }
+    const p = s.plane;
+    if (s.ammo < 1) {
+      s.reloadT += dt;
+      if (s.reloadT >= reservaT('misil')) {
+        s.ammo = 1;
+        s.reloadT = 0;
+        AB.armaRecargada('misil');
+        pop(p.x, p.y + 20, '🚀 Misil de reserva', '#9ad8ff');
+      }
+    } else s.reloadT = 0;
+    if (s.bombAmmo < 1) {
+      s.bombReloadT += dt;
+      if (s.bombReloadT >= reservaT('bomba')) {
+        s.bombAmmo = 1;
+        s.bombReloadT = 0;
+        AB.armaRecargada('bomba');
+        pop(p.x, p.y + 20, '💣 Bomba de reserva', '#9ad8ff');
+      }
+    } else s.bombReloadT = 0;
+    if (s.flares < 1) {
+      s.flareT += dt;
+      if (s.flareT >= reservaT('bengala')) {
+        s.flares = 1;
+        s.flareT = 0;
+        AB.armaRecargada('bengala');
+        pop(p.x, p.y + 20, '✨ Bengalas de reserva', '#9ad8ff');
+      }
+    } else s.flareT = 0;
+  }
+  /** The last round of a weapon just left: say so once, and where more comes from. */
+  function avisarSinMunicion(k: Arma) {
+    if (s.attract || s.boost === (k === 'misil' ? 'cohetes' : k === 'bomba' ? 'bombas' : 'bengalas')) return;
+    const seg = Math.round(reservaT(k));
+    pop(s.plane.x, s.plane.y + 30, `${PRIZE_ICONO[k]} ¡Sin ${PRIZE_PLURAL[k]}! Atrapa globos 🎈 · reserva en ${seg} s`, '#ffd84a');
   }
   /** Buys one level of an upgrade if there are enough ⭐. */
   function mejorar(k: Mejorable) {
@@ -2239,13 +2587,11 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     if (s.niv[k] >= NIVEL_MAX || s.puntosMejora < costo) return false;
     s.puntosMejora -= costo;
     s.niv[k]++;
-    if (k === 'municion') {
-      // One more slot of each weapon on top of the ones won from crates (never below the level's floor).
-      const base = { misil: s.spec.rack, bomba: s.spec.bombRack, bengala: s.spec.flareRack } as Record<Arma, number>;
-      for (const a of ['misil', 'bomba', 'bengala'] as Arma[]) s.cap[a] = Math.min(capMax(a), Math.max(s.cap[a] + 1, base[a] + s.niv.municion));
-      rellenarRack();
-    }
-    if (k === 'salud') s.coraza = s.niv.salud;
+    // «Munición» no longer adds slots (those only come from balloons): each level
+    // shortens the emergency reserve 8 % (`reservaMul`).
+    // «Salud»: the new plate comes on, but buying a level is not a full refill.
+    if (k === 'salud') s.coraza = Math.min(s.niv.salud, s.coraza + 1);
+    presionEn = -9;
     save();
     return true;
   }
@@ -2266,9 +2612,9 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     award(AIR_SCORE[a.tipo], a.x, a.y);
     releasePrize(s.airPrize.get(a.id), a.x, a.y + 10);
     s.airPrize.delete(a.id);
-    // A UFO always leaves something big: an extra plane or a nuclear bomb.
+    // A UFO always leaves something big: a nuclear bomb or, rarely, an extra plane.
     if (a.tipo === 'ovni' && !s.attract) celebrar(HG.registrar({ ovnis: 1 }));
-    if (a.tipo === 'ovni') releasePrize(s.lives < MAX_VIDAS && Math.random() < 0.5 ? 'vida' : 'nuclear', a.x + 12, a.y + 14);
+    if (a.tipo === 'ovni') releasePrize(s.lives < MAX_VIDAS && Math.random() < 0.15 ? 'vida' : 'nuclear', a.x + 12, a.y + 14);
     for (let i = 0; i < 2; i++) VFX.pieza(s.fx, a.x, a.y, a.vx * 0.5 + rand(-50, 50), rand(20, 80), null, '#a88af0');
     // Gore mode: the helicopter crew, the balloon's gunner and the UFO's crew don't make it.
     if (s.gore) goreAereo(a);
@@ -2494,6 +2840,10 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       if (s.especialCd <= 0 && Math.random() < 0.3) {
         releasePrize('especial', x, y + 10);
         s.especialCd = 25;
+      } else if (Math.random() < 0.3) {
+        // Or a weapon's balloon: a fighter is hard to bring down, and up in the storm
+        // (no convoy below) they are the only ones carrying ammunition.
+        releasePrize(globoDeArma(), x, y + 10);
       }
     }
     for (let i = 0; i < 3; i++) VFX.pieza(s.fx, x, y, vx * 0.4 + rand(-60, 60), vy * 0.4 + rand(20, 90), null, '#7a5ad0');
@@ -2629,18 +2979,25 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
    */
   function hurtPlane(n = 1, hx = s.plane.x, hy = s.plane.y) {
     if (s.inv > 0 || s.dead || s.attract) return;
-    // Defence: a chance to glance off; armour from «salud» soaks whole hits first.
-    if (Math.random() < Math.min(0.5, 0.1 * s.niv.defensa)) {
-      s.inv = 0.4;
+    // Defence: a chance to glance off (6 % per level, 30 % at most). The blink of
+    // invulnerability is short, but not zero: a laser or a body held against the
+    // plane would otherwise roll the dice again every frame.
+    if (Math.random() < Math.min(0.3, 0.06 * s.niv.defensa)) {
+      s.inv = 0.25;
       pop(s.plane.x, s.plane.y + 20, '🛡️ ¡Desviado!', '#9ad8ff');
       return;
     }
+    // Armour from «salud»: a plate per point of damage, and what it can't soak goes through.
     if (s.coraza > 0) {
-      s.coraza--;
-      s.inv = 0.7;
+      const abs = Math.min(s.coraza, n);
+      s.coraza -= abs;
+      n -= abs;
       s.hurtFlash = 0.15;
       pop(s.plane.x, s.plane.y + 20, `❤️ Coraza (${s.coraza})`, '#ff9ad0');
-      return;
+      if (n <= 0) {
+        s.inv = 0.5;
+        return;
+      }
     }
     if (s.mision?.id === 'piezas') s.mision.fallida = true;
     const p = s.plane;
@@ -2764,8 +3121,21 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     FV.fijarDano(s.plane, FV.SANO);
     s.hp = s.spec.hp;
     s.dead = false;
-    s.inv = 3 + s.ayuda;
-    rellenarRack();
+    // A couple of seconds of grace (a little more while the silent help is up), and
+    // the guided missiles already in the air fizzle out so the new plane isn't shot
+    // down as it arrives.
+    s.inv = 2 + 0.5 * s.ayuda;
+    for (const sh of s.shots) if (sh.enemy && sh.m.t >= 0 && sh.m.guiado) {
+      FU.estallar(s.fuegos, sh.m.x, sh.m.y, 0, 0, 'chispazo', MS.MISILES[sh.m.tipo].fuego.paleta, 0.8);
+      sh.m.t = -1;
+    }
+    // Losing a plane is not a refill: the new one comes with a single round of each
+    // weapon, whatever the slots won.
+    s.ammo = Math.min(1, s.cap.misil);
+    s.bombAmmo = Math.min(1, s.cap.bomba);
+    s.flares = Math.min(1, s.cap.bengala);
+    s.reloadT = s.bombReloadT = s.flareT = 0;
+    s.flareCd = 0;
     // The gun only cools while flying, so a plane lost with it hot would be born hot.
     s.heat = 0;
     s.hot = false;
@@ -2854,7 +3224,15 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     const p = s.plane;
     const [lo, hi] = JF.ZONA[tipo];
     prepJefe();
-    s.jefe = JF.crear(tipo, clamp(s.camX + view.vw + 140, 150, LEVEL - 150), clamp(p.y + 60, lo, hi), s.wave);
+    const j = JF.crear(tipo, clamp(s.camX + view.vw + 140, 150, LEVEL - 150), clamp(p.y + 60, lo, hi), s.wave);
+    // Its own growth stops at wave 14 (+40 %): past the learning waves the hull and every
+    // part follow the pressure too (up to +30 %), all by the same factor so the phases keep their place.
+    const casco = 1 + 0.15 * veterania();
+    if (casco > 1.01) {
+      j.vida = j.vidaMax = Math.round(j.vidaMax * casco);
+      for (const q of j.partes) q.hp = q.hpMax = Math.round(q.hpMax * casco);
+    }
+    s.jefe = j;
     // A level boss replacing a visiting mothership is no visitor: it must be beaten to end the wave
     // (the caller marks the mothership's visit again).
     s.jefeEspacio = false;
@@ -2964,6 +3342,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         fx('misil', sfx.enemyLaunch, { vol: 0.4, rate: 0.85 }, d.x);
       } else if (d.clase === 'proyectil') s.proy.push(AE.nuevoProyectil(d));
       else s.shells.push({ x: d.x, y: d.y, vx: d.vx, vy: d.vy, t: 0, fuse: d.fuse });
+      if (d.clase !== 'misil') avisoBorde(d.x, d.y);
       if (d.clase !== 'misil' && !s.attract) AB.disparoRaton(d.clase, d.clase === 'proyectil' ? d.tipo : '', panOf(d.x), hyp(d.x - p.x, d.y - p.y));
     }
   }
@@ -3130,15 +3509,34 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     }
   }
 
+  /**
+   * The odds that the next enemy carries a balloon. Balloons are the main supply
+   * of ammunition, so they are dealt per wave, not per enemy: about GLOBOS_OLEADA
+   * for the whole convoy whether it has 8 vehicles or 50 (35 % each at most, 10 %
+   * at least; a flat 35 % would make a late wave of 50 a refill every few
+   * seconds). Each weapon that has run dry raises the odds by a third.
+   */
+  function probGlobo() {
+    const base = s.waveSize > 0 ? clamp(GLOBOS_OLEADA / s.waveSize, 0.1, 0.35) : 0.35;
+    const secas = (s.ammo < 1 ? 1 : 0) + (s.bombAmmo < 1 ? 1 : 0) + (s.flares < 1 ? 1 : 0);
+    return Math.min(0.5, base * (1 + secas / 3));
+  }
+
   /** Some enemies carry a reward balloon: more often whatever the plane is short of. */
   function maybePrize(): Premio | null {
     // A battered plane gets a way out of the spiral: a repair balloon.
-    if (s.lost.length >= 2 && !s.prizes.some((q) => q.kind === 'reparar') && Math.random() < 0.5) return 'reparar';
-    if (Math.random() > 0.2) return null;
-    const room = (['misil', 'bomba', 'bengala'] as Arma[]).filter((k) => s.cap[k] < capMax(k));
-    if (!room.length) return null;
-    room.sort((a, b) => s.cap[a] / capMax(a) - s.cap[b] / capMax(b));
-    return Math.random() < 0.6 ? room[0] : room[Math.floor(Math.random() * room.length)];
+    if (s.lost.length >= 2 && !s.prizes.some((q) => q.kind === 'reparar') && Math.random() < 0.3) return 'reparar';
+    if (Math.random() > probGlobo()) return null;
+    return globoDeArma();
+  }
+  /**
+   * Which weapon a balloon holds: always one of the three, even with every slot
+   * won (a balloon also refills). Six times in ten the emptiest rack (on a tie,
+   * the weapon with fewer slots); otherwise any of them.
+   */
+  function globoDeArma(): Arma {
+    const orden = [...ARMAS].sort((a, b) => municion(a) / s.cap[a] - municion(b) / s.cap[b] || s.cap[a] / capMax(a) - s.cap[b] / capMax(b));
+    return Math.random() < 0.6 ? orden[0] : orden[Math.floor(Math.random() * orden.length)];
   }
 
   /** The enemy is down: its balloon floats up, free to catch. */
@@ -3147,7 +3545,11 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     s.prizes.push({ x, y, vx: rand(-8, 8), vy: 28, t: 0, kind });
   }
 
-  /** Caught a balloon: one more slot of that weapon, filled up. */
+  /**
+   * Caught a balloon. A weapon's balloon is the main supply of ammunition: one
+   * more slot of that weapon while there is room (CAP_MAX), and its whole rack
+   * filled either way.
+   */
   function catchPrize(kind: Premio, x: number, y: number) {
     VFX.premio(s.fx, x, y + 14, kind === 'especial' || kind === 'vida' || kind === 'nuclear' ? VFX.BRILLO_ARCOIRIS : VFX.BRILLO_ORO, still || s.calma);
     sfx.star();
@@ -3194,16 +3596,20 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     } else if (s.cap[kind] < capMax(kind)) {
       s.cap[kind]++;
       rellenarRack(kind);
-      pop(x, y + 16, `¡+1 ${PRIZE_NAME[kind]}! (${s.cap[kind]})`, P.gold);
+      presionEn = -9;
+      pop(x, y + 16, `${PRIZE_ICONO[kind]} ¡+1 ${PRIZE_NAME[kind]}! (${s.cap[kind]}) · cargado`, P.gold);
     } else {
-      s.score += 300;
-      pop(x, y + 16, '+300', P.gold);
+      rellenarRack(kind);
+      pop(x, y + 16, `${PRIZE_ICONO[kind]} ¡${kind === 'misil' ? 'Misiles recargados' : kind === 'bomba' ? 'Bombas recargadas' : 'Bengalas recargadas'}!`, P.gold);
     }
   }
 
   function spawnAir(list: AE.Aereo[]) {
-    // Flyers are a little fragile: their missiles are the hard part.
-    for (const a of list) a.hp = Math.max(1, Math.round(a.hp * 0.7 * 10) / 10);
+    // Flyers are a little fragile: their missiles are the hard part. Their hull grows
+    // with the pressure past the learning waves (the same on waves 1–3; up to ×2 at the top),
+    // or the «daño» upgrade would leave them made of paper.
+    const casco = 0.7 * (1 + 0.5 * veterania());
+    for (const a of list) a.hp = Math.max(1, Math.round(a.hp * casco * 10) / 10);
     s.aereos.push(...list);
     for (const a of list) s.airMax.set(a.id, a.hp);
     // Drone swarms don't carry balloons; one per group otherwise.
@@ -3489,35 +3895,49 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
 
   /**
    * An enemy (fighter, Margarita, helicopter) under attack pops flares when one of the
-   * player's missiles homes on it and is close. Each flare may pull the missile off:
-   * old rockets bite easily, modern seekers less (and may find the target again).
+   * player's missiles homes on it and closes in. The flares run out: each flyer carries
+   * `tandas` bursts (a fighter 1 on the first waves, up to 4 late; Margarita 6; a helicopter
+   * 2) and once they're gone the next missile counts («¡Sin bengalas!»). ONE roll per burst
+   * decides whether the missile bites: old rockets easily, modern seekers less (and may find
+   * the target again), and the pilot's skill `hab` 0…1 adds to it. Skill is also timing:
+   * an ace pops them with the missile still 210 px out, a rookie at 120 px, and inside
+   * 90 px a flare does half as much.
    */
-  function defensaBengalas(quien: object, q: Movil, cd: number, n: number) {
+  function defensaBengalas(quien: object, q: Movil, cd: number, n: number, hab: number, tandas: number) {
     if ((s.bengalaCd.get(quien) ?? 0) > 0) return;
+    const quedan = s.bengalaStock.get(quien) ?? tandas;
+    if (quedan <= 0) return;
     let amenaza: Shot | null = null;
+    let dMin = 120 + 90 * hab;
     for (const sh of s.shots) {
       if (sh.enemy || sh.m.t < 0 || !sh.lock || !sh.lock.vivo() || sh.lock.pos() !== q) continue;
-      const d = hyp(sh.m.x - q.x, sh.m.y - q.y);
-      if (d < 210) amenaza = sh;
+      const rx = sh.m.x - q.x, ry = sh.m.y - q.y;
+      // One that already flew past isn't worth a burst.
+      if (rx * (sh.m.vx - q.vx) + ry * (sh.m.vy - q.vy) >= 0) continue;
+      const d = hyp(rx, ry);
+      if (d < dMin) {
+        dMin = d;
+        amenaza = sh;
+      }
     }
     if (!amenaza) return;
     s.bengalaCd.set(quien, cd + Math.random() * 0.6);
+    s.bengalaStock.set(quien, quedan - 1);
     const sh = amenaza;
     const moderno = !!(sh.k ?? s.spec.kit.misil).buscador;
-    let engano = false;
+    // Margarita's flares fool fewer missiles: she must stay beatable with missiles.
+    const jefa = (quien as { jefa?: boolean }).jefa ? 0.4 : 1;
+    const engano = Math.random() < ((moderno ? 0.15 : 0.35) + 0.25 * hab) * jefa * (dMin < 90 ? 0.5 : 1);
+    // The whole burst still goes out (lights, smoke, sound); the missile goes after one of them.
+    const cual = Math.floor(Math.random() * n);
     for (let i = 0; i < n; i++) {
       const lado = i % 2 ? 1 : -1;
       const b = { x: q.x, y: q.y - 2, vx: q.vx * 0.4 + lado * (50 + i * 18), vy: q.vy * 0.4 - 20 - i * 6, t: 0 };
       s.bengalasR.push(b);
-      // Margarita's flares fool fewer missiles: she must stay beatable with missiles.
-      const jefa = (quien as { jefa?: boolean }).jefa ? 0.4 : 1;
-      const olaB = Math.min(0.17, Math.max(0, s.wave - 3) * 0.015);
-      if (!engano && Math.random() < ((moderno ? 0.28 : 0.55) + olaB) * jefa) {
-        engano = true;
-        sh.lock = { pos: () => b as Movil, vivo: () => b.t < 2.4 && s.bengalasR.includes(b), r: 3 };
-      }
+      if (engano && i === cual) sh.lock = { pos: () => b as Movil, vivo: () => b.t < 2.4 && s.bengalasR.includes(b), r: 3 };
     }
     if (engano) pop(q.x, q.y + 14, '¡Bengalas! Misil engañado', '#ffb070');
+    if (quedan - 1 <= 0) pop(q.x, q.y + (engano ? 28 : 14), '¡Sin bengalas!', P.gold);
     radio('Ratón en apuros', RADIO.bengalas, true);
     if (!s.attract) fx('bengalas', sfx.flare, { vol: 0.35, rate: 0.9 }, q.x);
     if (!s.attract) AB.bengalaEnemiga(panOf(q.x), hyp(q.x - s.plane.x, q.y - s.plane.y));
@@ -3841,6 +4261,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       usar('disparar');
       if (locked) usar('fijar');
       s.ammo--;
+      if (s.ammo < 1) avisarSinMunicion('misil');
       s.fireT = km.cadencia;
       if (!s.attract) {
         const pan = panOf(p.x), k = km.tono ?? 1;
@@ -3853,6 +4274,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     }
     if (input.bomb && s.bombT <= 0 && s.bombAmmo >= 1) {
       s.bombAmmo--;
+      if (s.bombAmmo < 1) avisarSinMunicion('bomba');
       for (let i = 0; i < s.spec.bombs; i++) {
         // A stick of bombs spreads out a little instead of falling as one blob.
         const sb = FA.soltarBomba(p, i);
@@ -3872,7 +4294,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     if (input.flare && !s.flareWasDown && s.flares > 0 && s.flareCd <= 0) {
       usar('bengala');
       s.flares--;
-      s.flareCd = 0.6;
+      if (s.flares < 1) avisarSinMunicion('bengala');
+      s.flareCd = FLARE_CD;
       // Movie style: a burst of flares punched out one after another, alternating sides.
       s.salva = { i: 0, t: 0, enganados: 0 };
     }
@@ -3898,18 +4321,22 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     const nx = -uy * al, ny = ux * al;
     // Each pair flies out wider than the last: the burst opens like a firework fan.
     const fuerza = 110 + (sv.i >> 1) * 26;
+    // All eight fly and burn the same, but only the first SALVA_CEBOS are decoys the
+    // seekers can fall for: with eight throws each a salvo was a sure escape.
+    const cebo = sv.i < SALVA_CEBOS;
     const f = {
-      x: p.x - ux * 6, y: p.y - uy * 6 - 2, tipo: 'magnesio' as HG.BengalaTipo, t: 0,
+      x: p.x - ux * 6, y: p.y - uy * 6 - 2, tipo: 'magnesio' as HG.BengalaTipo, t: 0, cebo,
       vx: p.vx * 0.35 - ux * 40 + nx * lado * fuerza,
       vy: p.vy * 0.35 - uy * 40 + ny * lado * fuerza + 30,
     };
     s.flareBodies.push(f);
     const kb = s.spec.kit.bengala;
-    for (const sh of s.shots) {
+    if (cebo) for (const sh of s.shots) {
       if (!(sh.enemy && sh.tgt === p && sh.m.guiado)) continue;
       // Each try is its own throw (the shared dice in `engana` would repeat the same one).
+      // Chaff and holograms get a second look per decoy, no more: 2 decoys × 3 looks was a sure thing again.
       const pr = MS.probEngano(sh.m, f, p);
-      if (pr > 0 && Math.random() < 1 - Math.pow(1 - pr, kb.intentos)) {
+      if (pr > 0 && Math.random() < 1 - Math.pow(1 - pr, Math.min(kb.intentos, 2))) {
         sh.tgt = f;
         sv.enganados++;
       }
@@ -4014,7 +4441,46 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     s.pista = k;
   }
 
-  function carFires(c: Car) {
+  /** Guided missiles after the plane right now, whoever fired them (vehicles, fighters, giants, bosses). No `filter`: this is asked every substep. */
+  function guiadosEnVuelo(): number {
+    const p = s.plane;
+    let k = 0;
+    for (const sh of s.shots) if (sh.enemy && sh.m.t >= 0 && sh.tgt === p && sh.m.guiado) k++;
+    return k;
+  }
+  /**
+   * The budget of guided missiles that may chase the plane at once: 1 on the first
+   * wave, 2 on the second, then one more every three waves, and one more for every
+   * flare slot the player has won (more flares to answer with, more to answer), up
+   * to 8: with flares this scarce, more than that would be unfair. One fewer while
+   * the silent help is high. Vehicles keep to it (a pair or a swarm may go two
+   * over, no more); fighters get one of slack (see the fighters' step); bosses and
+   * giants fire by their own patterns, but their missiles count against it while
+   * they fly.
+   */
+  function cupoGuiados(): number {
+    if (s.wave <= 1) return 1;
+    const base = s.wave <= 2 ? s.wave : 2 + Math.floor(s.wave / 3);
+    return Math.max(1, Math.min(8, base + Math.max(0, s.cap.bengala - 1)) - (s.ayuda > 0.6 ? 1 : 0));
+  }
+  /**
+   * A gun (not a missile: those have their own red warning) fired from outside the
+   * camera — the mice shoot at what they can reach, seen or not: a blink at that edge
+   * of the screen. A handful at most, one per spot.
+   */
+  function avisoBorde(x: number, y: number) {
+    if (s.attract) return;
+    for (const w of s.avisosBorde) {
+      if (Math.abs(w.x - x) < 60 && Math.abs(w.y - y) < 60) {
+        w.t = 1.1;
+        return;
+      }
+    }
+    if (s.avisosBorde.length < 6) s.avisosBorde.push({ x, y, t: 1.1 });
+  }
+
+  /** `miembro`: its place in a coordinated salvo (0 = alone or the first one; the others fan their aim out). */
+  function carFires(c: Car, miembro = 0) {
     const p = s.plane;
     // Now and then a mouse shouts something.
     if (!s.attract && s.t > s.gritoT && Math.random() < 0.25 && !isBoss(c.kind)) {
@@ -4024,9 +4490,9 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     // The first wave is a warm-up: nothing fires for 20 s, then one missile at a time.
     if (s.wave === 1 && (s.t - s.waveStartT < 20 || s.shots.some((sh) => sh.enemy && sh.m.t >= 0))) return;
     // How many guided missiles may chase the plane at once grows with the waves
-    // (one fewer while the silent help is high).
-    const maxGuided = Math.max(1, (s.wave <= 2 ? s.wave : Math.min(2 + Math.floor(s.wave / 3), 6)) - (s.ayuda > 0.6 ? 1 : 0));
-    if (s.shots.filter((sh) => sh.enemy && sh.m.t >= 0 && sh.tgt === p && sh.m.guiado).length >= maxGuided) return;
+    // and with the flares the player carries (see `cupoGuiados`).
+    const enVuelo = guiadosEnVuelo(), cupo = cupoGuiados();
+    if (enVuelo >= cupo) return;
     const lvl = s.wave;
     const ox = c.mid.x;
     const oy = c.y + 14;
@@ -4056,15 +4522,42 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       // The SAM fires a pair (one salvo of the swarm); the rest, one at a time.
       const salvos = (c.kind === 'sam' || c.kind === 'fragata') && !MS.SALVAS.has(tipo) ? [-0.3, 0.3] : [0];
       const salva = salvos.flatMap((dv) => MS.lanzar(tipo, ox, oy + (c.kind === 'sam' ? 4 : 0), p, lvl, Math.random, dv));
+      // A pair or a swarm may run the budget over by two at most; with more than that
+      // already after the plane it stays on the rail (it used to come out whole on top of
+      // the rest: the peaks went by luck, not by wave).
+      let guiados = 0;
+      for (const m of salva) if (m.guiado) guiados++;
+      if (guiados > 1 && enVuelo + guiados > cupo + 2) return;
       for (const m of unaSalva(salva)) s.shots.push({ m, enemy: true, tgt: p, trail: 0 });
       FA.retroceso(c, Math.PI / 2, c.kind === 'jeep' ? 4 : 7);
       fx('misil', sfx.enemyLaunch, { vol: 0.45, rate: tipo === 'dardo' ? 1.2 : tipo === 'pesado' ? 0.65 : 0.8 }, ox);
       if (!s.attract) AB.lanzaVehiculo(c.kind, panOf(ox), hyp(ox - p.x, oy - p.y));
     } else {
-      // Flak: a time-fused shell that bursts where the plane will be.
-      const sol = FA.solucionTiro({ x: ox, y: oy }, FA.VEL_OBUS, p, true, FA.ARRASTRE_OBUS);
+      // Flak: a time-fused shell that bursts where the plane will be. The gunners get
+      // better with the level: early on the shell goes a little wide; later it's dead on
+      // and they read the plane's turn too (ia.ts keeps its acceleration in the vehicle's
+      // memory), so holding a steady turn stops being a way out. In a salvo the other guns
+      // aim where the plane would be if it pulled up or dived (ia.ts, `apuntarSalva`).
+      const kIA = Math.min(1, IA.nivelIA(lvl) + agudeza());
+      let blanco: Movil = p;
+      if (miembro > 0) {
+        const v = hyp(p.vx, p.vy) || 1;
+        const desv = 36 * (miembro % 2 === 1 ? 1 : -1);
+        blanco = { x: p.x - (p.vy / v) * desv, y: Math.max(ground(p.x) + 15, p.y + (p.vx / v) * desv), vx: p.vx, vy: p.vy };
+      }
+      let sol = FA.solucionTiro({ x: ox, y: oy }, FA.VEL_OBUS, blanco, true, FA.ARRASTRE_OBUS);
       if (!sol) return;
-      s.shells.push({ x: ox, y: oy, vx: sol.vx, vy: sol.vy, t: 0, fuse: sol.tiempo });
+      const aax = c.mem.aax, aay = c.mem.aay;
+      if (kIA > 0.3 && Number.isFinite(aax) && Number.isFinite(aay)) {
+        // Same lead as ia.ts `adelanto`: a quarter of a·t², here as extra speed over the shell's flight.
+        const f = 0.25 * kIA * sol.tiempo;
+        const girando: Movil = { x: blanco.x, y: blanco.y, vx: blanco.vx + clamp(aax, -250, 250) * f, vy: blanco.vy + clamp(aay, -250, 250) * f };
+        sol = FA.solucionTiro({ x: ox, y: oy }, FA.VEL_OBUS, girando, true, FA.ARRASTRE_OBUS) ?? sol;
+      }
+      const error = rand(-1, 1) * 0.06 * (1 - kIA);
+      const ce = Math.cos(error), se = Math.sin(error);
+      s.shells.push({ x: ox, y: oy, vx: sol.vx * ce - sol.vy * se, vy: sol.vx * se + sol.vy * ce, t: 0, fuse: sol.tiempo });
+      avisoBorde(ox, oy);
       FA.retroceso(c, Math.atan2(sol.vy, sol.vx), 5);
       puff(ox, oy, 3, false, 0.5);
       fx('antiaereo', sfx.dig, { vol: 0.55, rate: rand(0.9, 1.1) }, ox);
@@ -4080,6 +4573,12 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
    */
   const misilesJ: Shot['m'][] = [];
   const misilesJVivos: Shot['m'][] = [];
+  /** No coordinated salvo this substep (shared, only read). */
+  const SIN_SALVA: Set<number> = new Set();
+  /** Game time of the last «anti-aircraft on guard» pop (one at a time). */
+  let alertaEn = -9;
+  /** The ground units' step options, reused (only `disparar` changes). */
+  const opGigantes: G.OpcionesPaso = { metaX: META_X, disparar: true };
   const vecinosV: IA.Vista['vecinos'] = [];
   /** The player's missiles (`vivos`: only those already flying, t ≥ 0). */
   function misilesDelJugador(vivos: boolean) {
@@ -4203,8 +4702,10 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           s.toMapa = '';
           cambiarMapa(destino);
           s.queue = waveList(s.wave);
+          // The new map's convoy: the balloon odds go by its size, not the one left behind.
+          s.waveSize = s.queue.length;
           s.bigQueue = destino === 'oceano' ? [] : G.elegirGrandes(s.wave, Math.random);
-          s.fighterQueue = Math.max(1, CZ.cuantos(s.wave)) + (s.wave >= 3 ? Math.floor((s.wave - 1) / 4) : 0);
+          s.fighterQueue = cazasDeLaOleada(1);
           if (destino === 'tormenta') prepararTormenta();
           // Nothing follows the plane to the new map; the wave's goal suits the new map.
           s.jefe = null;
@@ -4430,38 +4931,11 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         if (s.boost === 'cohetes') s.ammo = s.cap.misil;
         if (s.boost === 'bombas') s.bombAmmo = s.cap.bomba;
         if (s.boost === 'bengalas') s.flares = s.cap.bengala;
-        if (s.boostT <= 0) {
-          // The boost kept the rack full; restart that weapon's reload so it doesn't finish at once.
-          if (s.boost === 'cohetes') s.reloadT = 0;
-          else if (s.boost === 'bombas') s.bombReloadT = 0;
-          else if (s.boost === 'bengalas') s.flareT = 0;
-          s.boost = '';
-        }
+        // A boost that runs out leaves its rack full: with finite ammunition that is part of the prize.
+        if (s.boostT <= 0) s.boost = '';
       }
-      if (s.ammo < s.cap.misil) {
-        s.reloadT += dt;
-        if (s.reloadT >= s.spec.reload) {
-          s.ammo++;
-          s.reloadT = 0;
-          if (!s.attract) AB.armaRecargada('misil');
-        }
-      }
-      if (s.bombAmmo < s.cap.bomba) {
-        s.bombReloadT += dt;
-        if (s.bombReloadT >= BOMB_RELOAD) {
-          s.bombAmmo++;
-          s.bombReloadT = 0;
-          if (!s.attract) AB.armaRecargada('bomba');
-        }
-      }
-      if (s.flares < s.cap.bengala) {
-        s.flareT += dt;
-        if (s.flareT >= FLARE_RELOAD) {
-          s.flares++;
-          s.flareT = 0;
-          if (!s.attract) AB.armaRecargada('bengala');
-        }
-      }
+      // Nothing reloads by itself: only the slow emergency reserve of a weapon that ran dry.
+      pasoReserva(dt);
       if (!s.congelado) {
         firePlayer();
         fireGun(dt);
@@ -4492,8 +4966,10 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           s.cars.push({
             ...v,
             kind,
-            // Every wave the mice come back tougher.
-            hp: VEH[kind].hp * Math.min(2.2, 1 + 0.08 * (s.wave - 1)),
+            // The mice come back tougher with the pressure (the wave and the player's own strength):
+            // ×2 around wave 15, ×3 at most — past that, with this little ammunition, a tank
+            // or a frigate would only be a sponge for the gun.
+            hp: VEH[kind].hp * clamp(presion(), 1, 3),
             fireT: VEH[kind].cd * rand(0.5, 1),
             flash: 0,
             wheel: 0,
@@ -4510,7 +4986,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
             s.carPrize.set(carIds, give);
             s.wavePrizes++;
           }
-          s.spawnT = Math.max(0.6, 2.8 - s.wave * 0.25) * rand(0.6, 1.3);
+          // The wave's own pace bottoms out at wave 9 (0.6 s); past the learning waves the pressure tightens it on, down to 0.45 s.
+          s.spawnT = Math.max(0.45, Math.max(0.6, 2.8 - s.wave * 0.25) / (1 + 0.3 * veterania())) * rand(0.6, 1.3);
         }
         // Flying mice come in a few at a time from wherever the plane is.
         s.airT -= dt;
@@ -4520,19 +4997,40 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           if (p.y > AE.techoTipo(tp) + 60 || (tp === 'ovni') !== (p.y > AE.ALTURA_OVNI)) tp = AE.tipoParaAltura(s.wave, Math.random, p.y);
           const fromRight = Math.random() < 0.6;
           spawnAir(AE.crear(tp, clamp(s.camX + (fromRight ? view.vw + 60 : -60), 40, LEVEL - 40), AE.alturaAparicion(tp, p.y, Math.random), Math.random, s.wave));
-          s.airT = rand(5, 9) * Math.max(0.5, 1 - s.wave * 0.04);
+          // Same idea: ×0.5 from the waves alone (wave 13), down to ×0.4 with the pressure.
+          s.airT = rand(5, 9) * Math.max(0.4, Math.max(0.5, 1 - s.wave * 0.04) / (1 + 0.25 * veterania()));
         }
-        // Mouse fighters, from wave 3 on, one at a time from the edge of the view.
+        // Mouse fighters, from the edges of the view: a lone one on the first waves, then
+        // in pairs (leader and wingman, one from each side: a pincer) and threes from wave 9.
         s.fighterT -= dt;
         const tormenta = s.mapa === 'tormenta';
-        if (s.fighterQueue > 0 && s.fighterT <= 0 && !s.jefe && (!tormenta || s.fighters.length < 3)) {
-          s.fighterQueue--;
-          const fromRight = Math.random() < 0.6;
-          s.fighters.push(CZ.crear(clamp(s.camX + (fromRight ? view.vw + 80 : -80), 40, LEVEL - 40), clamp(p.y + rand(-40, 120), tormenta ? 360 : 150, CEIL - 100), !fromRight, s.wave, tormenta));
+        // The ground is clean and only fighters are left to come: no dead wait for them.
+        if (!tormenta && s.fighterQueue > 0 && s.fighterT > 2 && !s.queue.length && !s.cars.length && !s.bigQueue.length && !s.gigantes.some((u) => u.viva)) s.fighterT = 2;
+        if (s.fighterQueue > 0 && s.fighterT <= 0 && !s.jefe && s.fighters.length < maxCazas()) {
+          const grupo = Math.min(s.fighterQueue, maxCazas() - s.fighters.length, tormenta ? 1 : s.wave >= 9 ? 3 : s.wave >= 4 ? 2 : 1);
+          s.fighterQueue -= grupo;
+          let ladoLider = Math.random() < 0.6;
+          // A side only if its spawn point is really outside the view (not at the ends of the map).
+          const cabe = (der: boolean) => (der ? s.camX + view.vw + 80 <= LEVEL - 40 : s.camX - 80 >= 40);
+          const y0 = p.y + rand(-40, 120);
+          for (let i = 0; i < grupo; i++) {
+            // Pushed one after the other: cazas.ts pairs them by their place in the list (leader, then wingman).
+            // The wingman comes from the other side; a third one (or a wingman with no other side to
+            // come from) behind the leader, 70 px above or below.
+            let der = i === 1 ? !ladoLider : ladoLider;
+            if (!cabe(der) && cabe(!der)) der = !der;
+            if (i === 0) ladoLider = der;
+            const junto = i > 0 && der === ladoLider;
+            const x = clamp(s.camX + (der ? view.vw + 80 + (junto ? 50 : 0) : -80 - (junto ? 50 : 0)), 40, LEVEL - 40);
+            const y = clamp(y0 + (junto ? (i === 1 ? -70 : 70) : 0), tormenta ? 360 : 150, CEIL - 100);
+            s.fighters.push(tormenta ? CZ.crear(x, y, !der, s.wave, true) : nuevoCaza(x, y, !der));
+          }
+          // One call, one banner and one alarm for the whole flight.
           radio('Ratón Líder', Math.random() < 0.35 ? RADIO_PILOTO[s.piloto] : RADIO.llegan);
-          s.fighterT = tormenta ? rand(2.5, 4) : rand(9, 15);
+          // They come closer together as the pressure rises (9–15 s apart at first, half that late on).
+          s.fighterT = tormenta ? rand(2.5, 4) : rand(9, 15) / clamp(presion(), 1, 2);
           if (!s.banner) {
-            s.banner = '✈️ ¡Cazas ratón en el aire!';
+            s.banner = grupo > 1 ? '✈️ ¡Escuadrilla de cazas ratón!' : '✈️ ¡Cazas ratón en el aire!';
             window.setTimeout(() => {
               if (s.banner.startsWith('✈️')) s.banner = '';
             }, 2000);
@@ -4562,6 +5060,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           s.bossMax = hp;
           s.cars.push({ ...v, kind: 'portaaviones', hp, fireT: 99, flash: 0, wheel: 0, aim: 0, mid: { x: v.x, y: v.y + 20, vx: 0, vy: 0 }, id: ++carIds, mem: {} });
           prepJefe();
+          abastoJefe();
           talk(SAY.mar);
           s.sayT = 5;
           s.bossCount++;
@@ -4577,11 +5076,13 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           s.jefeFor = s.wave;
           // Her Su-57 the first time, a better jet (a red Raptor) the next, and so on.
           iniciarDuelo(Math.floor((s.wave - 1) / 4) % 2 === 1);
+          abastoJefe();
         } else
         if (clear && s.mapa === 'tormenta' && s.jefeFor !== s.wave) {
           // The storm's boss: Margarita's huge zeppelin, out of the clearing night.
           s.jefeFor = s.wave;
           spawnBoss('zepelin');
+          abastoJefe();
         } else
         if (clear && s.mapa === 'valle' && s.bossFor !== s.wave) {
           // The wave is clear… and here comes the neighbour.
@@ -4591,6 +5092,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           s.bossMax = hp;
           s.cars.push({ ...v, kind: 'margarita', hp, fireT: 2, flash: 0, wheel: 0, aim: 0, mid: { x: v.x, y: v.y + 25, vx: 0, vy: 0 }, id: ++carIds, mem: {} });
           prepJefe();
+          abastoJefe();
           talk(s.bossCount ? SAY.back : SAY.intro);
           s.sayT = 5;
           s.bossCount++;
@@ -4615,18 +5117,25 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           s.toMapa = SIGUIENTE[s.mapa];
           // ⭐ A point for the wave; the shop opens on the card if there are points to spend.
           s.puntosMejora++;
-          s.coraza = s.niv.salud;
+          // One armour plate back per wave (up to the «salud» level), not the whole set.
+          s.coraza = Math.min(s.niv.salud, s.coraza + 1);
           if (!s.attract) s.tienda = true;
-          // A plane for every wave survived.
-          if (s.lives < MAX_VIDAS) {
+          // The resupply: the main delivery of ammunition, smaller on every lap of the maps.
+          const abasto = abastoDeOleada(s.wave);
+          if (!s.dead && abastecer(abasto) > 0 && !s.attract) {
+            pop(s.plane.x, s.plane.y + 44, abasto >= CAP_MAX.misil ? '📦 ¡Reabastecimiento completo!' : `📦 Reabastecimiento: +${abasto} de cada arma`, '#9ad8ff');
+            AB.armaRecargada('misil');
+          }
+          // A plane back for every full lap of the four maps (not for every wave: losing one has to cost).
+          if (s.wave % 4 === 0 && s.lives < MAX_VIDAS) {
             s.lives++;
             pop(s.plane.x, s.plane.y + 30, '✈️ ¡+1 avión!', P.gold);
           }
           // The wave's mini-mission: done if its goal was reached and nothing failed it.
           const ms = s.mision;
           if (ms && !ms.hecha && !ms.fallida && (ms.id === 'despensa' || ms.id === 'piezas')) completaMision();
-          // A clean wave eases the silent help off a little.
-          if (s.deathsWave === 0) s.ayuda = Math.max(0, s.ayuda - 0.1);
+          // A clean wave eases the silent help off: gone after four of them at most.
+          if (s.deathsWave === 0) s.ayuda = Math.max(0, s.ayuda - 0.25);
           const next = s.wave + 1;
           const destino: Resumen['destino'] = s.toMapa && s.toMapa !== s.mapa ? s.toMapa : '';
           const siguiente = destino ? NOMBRE_MAPA[destino] : 'más ratones';
@@ -4635,7 +5144,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           s.resumen = {
             oleada: s.wave, enemigos: s.kills - s.ckKills, puntos: s.score - s.ckScore, tiempo: Math.round(s.t - s.waveStartT),
             pescado: s.meta, aviones: s.lives, destino,
-            mision: ms ? ms.texto : '', cumplida: !!ms?.hecha, siguiente,
+            mision: ms ? ms.texto : '', cumplida: !!ms?.hecha, siguiente, abasto,
             dato: datoDe(destino || s.mapa),
           };
           if (!s.attract) VFX.confeti(s.fx, s.plane.x, s.plane.y + 90, view.vw, still || s.calma);
@@ -4653,7 +5162,14 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
 
     // Vehicles: each mouse thinks (ia.ts): dodge bombs, scatter, sprint,
     // hold fire without a clear shot, and fire together in salvos.
-    const speedUp = Math.min(1.5, 1 + (s.wave - 1) * 0.05);
+    // Speed and rate of fire follow the pressure: +5 % per wave with a bare plane, sooner
+    // against a strong one. Speed tops out at ×1.8 (wave 17); the pause between shots
+    // bottoms out at ×0.3 (wave 15).
+    // The pace goes to the mice's brains (`vista.ritmo`), not on top of their orders: they
+    // plan their dodges and gaps with the speed they really drive at.
+    const apuro = (presion() - 1) / 1.4;
+    const ritmo = clamp(1 + apuro, 1, 1.8);
+    const cadenciaK = clamp(1 - apuro, 0.3, 1.1);
     s.cars.sort((a, b) => a.x - b.x);
     const vista: IA.Vista = {
       avion: { x: p.x, y: p.y, vx: p.vx, vy: p.vy, vivo: s.mode === 'play' && !s.dead },
@@ -4665,8 +5181,11 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       suelo: ground,
       viento: wind,
       radioAvion: s.spec.hit,
+      ritmo,
+      agudeza: agudeza(),
     };
-    const salvo = s.mode === 'play' && !s.dead ? IA.coordinarSalva(s.cars, vista, s.t, s.salvaMem) : new Set<number>();
+    const salvo = s.mode === 'play' && !s.dead ? IA.coordinarSalva(s.cars, vista, s.t, s.salvaMem) : SIN_SALVA;
+    let enSalva = 0;
     for (let i = 0; i < s.cars.length; i++) {
       const c = s.cars[i];
       const spec = VEH[c.kind];
@@ -4680,7 +5199,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         if (Math.random() < dt * 6) VFX.chispazo(s.fx, c.mid.x + rand(-8, 8), c.mid.y + rand(0, 8), 0, 40, still || s.calma);
       }
       if (helado) c.vx *= Math.max(0, 1 - dt * 8);
-      FA.pasoVehiculo(c, c.mem.puente > 0 || helado ? 0 : order.velocidad * speedUp, dt, ground, look.w);
+      FA.pasoVehiculo(c, c.mem.puente > 0 || helado ? 0 : order.velocidad, dt, ground, look.w);
       c.wheel += Math.abs(c.x - x0);
       // Headlights: the painted lamp on the left edge of the sprite glows at dusk
       // and night (emitted from step, like the fighters' and missiles' lights, so
@@ -4739,14 +5258,26 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       const dy = p.y - (c.y + 14);
       if (c.kind === 'tanque') c.aim = -Math.atan2(dy, dx);
       if (c.kind === 'portaaviones') carrierStep(c, dt);
-      // Only fire when the player can see them: no shots from below the clouds.
-      const onScreen = c.x > s.camX - 10 && c.x < s.camX + view.vw + 10 && c.y > s.camY - A.DIRT - 20;
-      if (s.mode === 'play' && !s.dead && onScreen) {
+      // An anti-aircraft vehicle going on guard over the convoy says so (one "!" at a time).
+      if (order.alerta && Math.abs(s.t - alertaEn) > 2.5 && s.mode === 'play' && !s.dead && !s.attract) {
+        alertaEn = s.t;
+        pop(c.mid.x, c.y + look.h + 10, '❗ ¡Antiaérea en guardia!', P.red);
+      }
+      // They fire at what they can reach (ia.ts: a range by vehicle and wave, a clear line
+      // of fire, a height limit), in the camera or not: as many shooters on a phone as on a
+      // wide screen, and no flying high over the convoy to bomb it for free. What comes from
+      // outside the view is announced at the edge of the screen.
+      if (s.mode === 'play' && !s.dead) {
         c.fireT -= dt;
         if (c.mem.hielo > 0 || c.mem.emp > 0) c.fireT = Math.max(c.fireT, 0.3);
         else if (salvo.has(c.id) || (order.disparar && c.fireT <= 0)) {
-          carFires(c);
-          c.fireT = Math.max(0.5, spec.cd * 0.8 * Math.max(0.45, 1 - (s.wave - 1) * 0.05)) * rand(0.7, 1.2) * (order.cadencia ?? 1) * (1 + 0.33 * s.ayuda);
+          carFires(c, salvo.has(c.id) ? enSalva++ : 0);
+          // The silent help is already inside the pressure (up to 12 % of it, fading with the waves).
+          c.fireT = Math.max(0.5, spec.cd * 0.8 * cadenciaK) * rand(0.7, 1.2) * (order.cadencia ?? 1);
+        } else if (!order.blanco) {
+          // Nothing to shoot at: the reload waits a little above zero (0.3–0.9 s, each vehicle
+          // its own), so a convoy coming into range fires one after the other, not as one volley.
+          c.fireT = Math.max(c.fireT, 0.3 + 0.6 * ((c.id * 0.618034) % 1));
         }
       }
       if (c.x <= META_X && c.hp > 0) {
@@ -4768,9 +5299,11 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
 
     // Ground units of every size.
     for (const u of s.gigantes) {
-      const onScreen = u.x > s.camX - 30 && u.x < s.camX + view.vw + 30 && u.y > s.camY - A.DIRT - 20;
       const x0 = u.x;
-      const r = G.paso(u, vista, dt, ground, { metaX: META_X, disparar: s.mode === 'play' && !s.dead && onScreen });
+      // No camera test here either: every weapon of theirs has its own short range (200–400 px,
+      // true distance, clear line of fire) and its blink before firing.
+      opGigantes.disparar = s.mode === 'play' && !s.dead;
+      const r = G.paso(u, vista, dt, ground, opGigantes);
       if (mancos.size && mancos.has(u.id)) goreManco(u, x0, dt);
       giantShots(r.disparos);
       giantEvents(r.eventos);
@@ -4855,8 +5388,14 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     quedar(s.aereos, (a) => a.hp > 0);
     // Enemy fighters: fly, shoot, and crash if they hit the ground.
     const misJ = misilesDelJugador(true);
+    // Their missiles come out of the same budget as the vehicles', with one of slack so a
+    // convoy that fills it doesn't leave them mute. Decided before the lock blink: no blink
+    // and no «¡Fox dos!» without a missile. (Margarita is exempt inside cazas.ts.)
+    const puedeMisil = s.fighters.length > 0 && guiadosEnVuelo() < cupoGuiados() + 1;
+    // The one the plane's seeker is locking on to knows it (and breaks).
+    const fijando = s.lockT >= LOCK_TIME * 0.5 ? s.lockKey : null;
     for (const f of s.fighters) {
-      const r = CZ.paso(f, p, flyingNow(), dt, ground, CEIL, s.wave, s.fighters, misJ);
+      const r = CZ.paso(f, p, flyingNow(), dt, ground, CEIL, s.wave, s.fighters, misJ, puedeMisil, fijando === f);
       for (const d of r.disparos) s.proy.push(AE.nuevoProyectil({ ...d, tipo: 'balin', trazador: true }));
       if (r.disparos.length) {
         if (!s.attract) AB.metrallaCaza(!!FV.PARAMS[f.modelo]?.helice, panOf(f.a.x), hyp(f.a.x - p.x, f.a.y - p.y));
@@ -4876,11 +5415,15 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     }
     quedar(s.fighters, (f) => f.hp > 0);
     // Enemy flyers defend themselves: a player missile closing in gets a burst of flares.
-    // Each wave the mice drop flares sooner, more of them, and fool missiles more often.
-    const olaF = Math.max(0, s.wave - 3);
-    const cdF = Math.max(0.6, 1.6 - olaF * 0.09), nF = Math.min(7, 3 + Math.floor(olaF / 2));
-    for (const f of s.fighters) defensaBengalas(f, f.a, f.jefa ? 0.8 : cdF, f.jefa ? 5 : nF);
-    for (const a of s.aereos) if (a.tipo === 'helicoptero' && a.hp > 0) defensaBengalas(a, a, Math.max(1, 2.4 - olaF * 0.12), Math.min(6, 3 + Math.floor(olaF / 3)));
+    // Each wave the mice carry more bursts (1 → 4), bigger ones, and their better pilots
+    // pop them sooner and fool missiles more often. Nothing to do with no missile in the air.
+    if (misJ.length) {
+      const olaF = Math.max(0, s.wave - 3);
+      const cdF = Math.max(0.6, 1.6 - olaF * 0.09), nF = Math.min(7, 3 + Math.floor(olaF / 2));
+      const tandasF = clamp(1 + Math.floor(olaF / 3), 1, 4);
+      for (const f of s.fighters) defensaBengalas(f, f.a, f.jefa ? 0.8 : cdF, f.jefa ? 5 : nF, f.hab, f.jefa ? 6 : tandasF);
+      for (const a of s.aereos) if (a.tipo === 'helicoptero' && a.hp > 0) defensaBengalas(a, a, Math.max(1, 2.4 - olaF * 0.12), Math.min(6, 3 + Math.floor(olaF / 3)), 0.4, 2);
+    }
     for (const b of s.bengalasR) {
       FV.pasoBengala(b, dt, wind);
       b.t += dt;
@@ -4889,6 +5432,10 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     }
     quedar(s.bengalasR, (b) => b.t < 2.4 && b.y > ground(b.x));
     for (const [k, v] of s.bengalaCd) if (v - dt <= 0) s.bengalaCd.delete(k); else s.bengalaCd.set(k, v - dt);
+    if (s.avisosBorde.length) {
+      for (const w of s.avisosBorde) w.t -= dt;
+      quedar(s.avisosBorde, (w) => w.t > 0);
+    }
     for (const q of s.proy) {
       const st = AE.pasoProyectil(q, dt, ground, wind);
       if (s.mode === 'play' && !s.dead && hyp(q.x - p.x, q.y - p.y) < s.spec.hit + AE.RADIO_PROYECTIL[q.tipo]) {
@@ -4989,13 +5536,15 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
           sh.avisado = true;
           if (!s.attract) AB.pitoFuego(panOf(em.x), 0.8);
         }
-        // Flares already in the air keep pulling the seekers that are still after the plane,
-        // even ones launched after the flares went out.
+        // The decoys already in the air also pull the seekers launched after they went
+        // out (the ones in flight at that moment had their throw in stepSalva). Only the
+        // salvo's decoys count, not the six flares that are there for the show.
         if (em.guiado && sh.tgt === p && s.flareBodies.length) {
           sh.mira = (sh.mira ?? 0) - dt;
           if (sh.mira <= 0) {
             sh.mira = 0.3;
             for (const fl of s.flareBodies) {
+              if (!fl.cebo || em.t >= fl.t) continue;
               if (fl.t > 2.2 || hyp(fl.x - em.x, fl.y - em.y) > 260) continue;
               if (MS.engana(em, fl, p)) {
                 sh.tgt = fl;
@@ -5482,7 +6031,13 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         sfx.star();
         S.suena('recoger', { vol: 0.6 });
         if (!s.attract) AB.premio('caja');
-        if (!repair()) {
+        // A wreck's crate holds whatever is needed most: a repair for a plane in a bad
+        // way, else one round of the shortest weapon, else a repair, else points.
+        const escasa = s.lost.length >= 2 ? null : armaEscasa();
+        if (escasa) {
+          sumarMunicion(escasa, 1);
+          pop(c.x, c.y + 10, `📦 +1 ${PRIZE_NAME[escasa]}`, '#9ad8ff');
+        } else if (!repair()) {
           s.score += 200;
           pop(c.x, c.y + 10, '+200');
         }
@@ -6316,6 +6871,37 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       }
     }
 
+    // Guns that fired from outside the view (flak, rockets, rifles): an orange arrowhead at
+    // that edge, pointing out to where the shot came from. Same size rule as the missile warning.
+    if (s.mode === 'play' && !s.dead && s.avisosBorde.length) {
+      const u = clamp(Math.round(2 / view.s), 1, 6);
+      for (const w of s.avisosBorde) {
+        if (Math.floor(w.t * 10) % 2 === 0) continue;
+        const x = sx(w.x);
+        const y = sy(w.y);
+        if (x >= 0 && x < vw && y >= 0 && y < vh) continue;
+        const cx = clamp(x, 6 * u, vw - 7 * u);
+        const cy = clamp(y, 30 * u, vh - A.DIRT - 6 * u);
+        // Which edge it sits on decides where the arrowhead points.
+        const lateral = x < 0 || x >= vw;
+        const dir = lateral ? (x < 0 ? -1 : 1) : y < 0 ? -1 : 1;
+        for (let i = 0; i < 4; i++) {
+          const medio = 3 - i;
+          if (lateral) {
+            A.R(g, cx + dir * i * u - (dir < 0 ? u : 0) - u, cy - (medio + 1) * u, 3 * u, (2 * medio + 3) * u, '#3a1a2a');
+          } else {
+            A.R(g, cx - (medio + 1) * u, cy + dir * i * u - (dir < 0 ? u : 0) - u, (2 * medio + 3) * u, 3 * u, '#3a1a2a');
+          }
+        }
+        for (let i = 0; i < 4; i++) {
+          const medio = 3 - i;
+          const c = i === 3 ? P.white : i === 0 ? '#ff7a2a' : '#ffb04a';
+          if (lateral) A.R(g, cx + dir * i * u - (dir < 0 ? u : 0), cy - medio * u, u, (2 * medio + 1) * u, c);
+          else A.R(g, cx - medio * u, cy + dir * i * u - (dir < 0 ? u : 0), (2 * medio + 1) * u, u, c);
+        }
+      }
+    }
+
     // Flyers hidden behind the HUD pills get a pink marker just below them.
     if (s.mode === 'play' && !s.dead) {
       const band = Math.ceil(56 / view.s);
@@ -6772,6 +7358,12 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       flareMax: s.cap.bengala,
       bombs: s.bombAmmo,
       bombMax: s.cap.bomba,
+      // In eighths: the HUD redraws on every change of these.
+      reserva: {
+        misil: s.ammo < 1 ? Math.floor(clamp(s.reloadT / reservaT('misil'), 0, 1) * 8) / 8 : 0,
+        bomba: s.bombAmmo < 1 ? Math.floor(clamp(s.bombReloadT / reservaT('bomba'), 0, 1) * 8) / 8 : 0,
+        bengala: s.flares < 1 ? Math.floor(clamp(s.flareT / reservaT('bengala'), 0, 1) * 8) / 8 : 0,
+      },
       left: (s.jefe ? 1 : 0) + s.queue.length + s.cars.length + s.aereos.length + s.airQueue.length + s.bigQueue.length + s.gigantes.filter((u) => u.viva).length,
       wind: vientoParaHud(),
       altitude: Math.round((s.plane.y * FV.ESCALA.metrosPorPx) / 50) * 50,
@@ -7179,13 +7771,15 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   };
   raf = requestAnimationFrame(frame);
 
-  if (import.meta.env.DEV || import.meta.env.VITE_PRUEBAS === "1") (window as unknown as { __vuelo: unknown }).__vuelo = { s, input, view, fit, zoom, calidad, start, nextWave, step, draw, LT, JF, HG, cambiarMapa, prepararTormenta, cambiarAvion, impactoBomba, hurtFighter, MS, GR, G, AE, CZ, FA, AB, ground, abatirAereo, hurtCar, spawnAir, A, AD, drawPlaneGiro, mar, AG, blast };
+  if (import.meta.env.DEV || import.meta.env.VITE_PRUEBAS === "1") (window as unknown as { __vuelo: unknown }).__vuelo = { s, input, view, fit, zoom, calidad, start, nextWave, presion, poder, step, draw, LT, JF, HG, cambiarMapa, prepararTormenta, cambiarAvion, impactoBomba, hurtFighter, MS, GR, G, AE, CZ, FA, AB, ground, abatirAereo, hurtCar, spawnAir, A, AD, drawPlaneGiro, mar, AG, blast };
 
   return {
     start,
     demo,
     attract,
     /** Touch controls write here; the keyboard is merged in. */
+    /** The difficulty dial right now: 1 on wave 1 with a bare plane … PRESION_MAX (see `factorPresion`). */
+    presion,
     /** The upgrade shop on the end-of-wave card. */
     mejorar(k: Mejorable) {
       const ok = mejorar(k);

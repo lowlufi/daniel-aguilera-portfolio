@@ -1,0 +1,9 @@
+// Version shown in the store (same number as the Android app) and build number.
+// Every upload to App Store Connect needs a higher CURRENT_PROJECT_VERSION; it can
+// also be passed on the command line: xcodebuild ... CURRENT_PROJECT_VERSION=7
+MARKETING_VERSION = 1.3
+CURRENT_PROJECT_VERSION = 1
+
+// Signing team: put `DEVELOPMENT_TEAM = XXXXXXXXXX` in Config/Firma.local.xcconfig
+// (not in git). Optional include: the project still opens without the file.
+#include? "Firma.local.xcconfig"

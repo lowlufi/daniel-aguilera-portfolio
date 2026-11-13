@@ -1,0 +1,55 @@
+# Xcode project for the iOS / iPadOS / Mac (Catalyst) app, generated with XcodeGen:
+#   brew install xcodegen
+#   npm run ios:preparar        (builds the game, copies it to EscuadronDui/www, runs xcodegen)
+# The .xcodeproj is generated, never edited by hand and not kept in git.
+name: EscuadronDui
+
+options:
+  bundleIdPrefix: cl.danieleduardo
+  developmentLanguage: es
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+
+targets:
+  EscuadronDui:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: EscuadronDui
+        excludes:
+          - "www"
+          - "www/**"
+          - "PrivacyInfo.xcprivacy"
+      - path: EscuadronDui/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      # The built game, copied as one folder (keeps /assets, /sonidos paths as they are).
+      - path: EscuadronDui/www
+        type: folder
+        buildPhase: resources
+        optional: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cl.danieleduardo.escuadrondui
+        PRODUCT_NAME: EscuadronDui
+        INFOPLIST_FILE: Config/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Config/EscuadronDui.entitlements
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.0"
+        # iPhone + iPad + Mac idiom (6): on the Mac the web view renders 1:1 instead of
+        # the scaled iPad idiom, which would blur the pixel art.
+        TARGETED_DEVICE_FAMILY: "1,2,6"
+        SUPPORTS_MACCATALYST: YES
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+        SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+        DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
+        ENABLE_HARDENED_RUNTIME: YES
+        "LD_RUNPATH_SEARCH_PATHS": "$(inherited) @executable_path/Frameworks"

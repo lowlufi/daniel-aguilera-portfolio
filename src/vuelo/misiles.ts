@@ -1637,7 +1637,7 @@ export function probEngano(m: MisilEnemigo, bengala: Vec, avion: Vec): number {
   // A missile already closing on the plane sees the flare blossom right next to it:
   // within ~500 px it counts as in the seeker's view even off the exact cone.
   const enCono = probBengala(m, bengala, avion, opsDe(m.tipo, m.nivel).cono) / 0.9; // 0…1
-  const base = r < 500 ? Math.max(enCono, 0.65) : enCono;
+  const base = r < 500 ? Math.max(enCono, 0.45) : enCono;
   if (!(base > 0)) return 0;
   const rvx = avx - m.vx, rvy = avy - m.vy;
   const vc = -(rx * rvx + ry * rvy) / r;

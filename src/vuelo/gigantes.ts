@@ -38,7 +38,9 @@ import { hyp } from './vec';
  * ── Integration (motor.ts) ────────────────────────────────────────────────
  *   s.gigantes: G.Unidad[]
  *   spawn:   for (const t of G.elegirGrandes(ola)) s.gigantes.push(...G.crear(t, x, ground, Math.random, ola))
- *   step:    const r = G.paso(u, vista, dt, ground, { metaX: META_X, disparar: play && onScreen, coberturas })
+ *   step:    const r = G.paso(u, vista, dt, ground, { metaX: META_X, disparar: play, coberturas })
+ *            (no camera test: every weapon here has its own short range, 200–400 px, a clear
+ *            line of fire and a blink before it fires, the same on any screen or zoom)
  *            r.disparos → see `Disparo` (MS.lanzar / AE.nuevoProyectil / s.shells)
  *            r.eventos  → see `Evento` (VFX.pieza / blast / VFX.restos / desembarcar / VFX.fuego)
  *            r.llego    → like a car reaching META_X (s.meta -= G.ROBO[u.tipo])
@@ -326,17 +328,22 @@ export function desembarcar(x: number, y: number, n: number, rnd: () => number =
 /**
  * Ground groups for a wave (each entry is one `crear` call): infantry from
  * wave 1, motorbikes from 2, the train in 4 and then often, Ratonzilla as a
- * mini-boss in wave 6 and every 4 waves after (10, 14…).
+ * mini-boss in wave 6 and every 4 waves after (10, 14…). From wave 8 the
+ * ground keeps growing too: the second squad and the second pack of bikes are
+ * a sure thing, a third squad comes more and more often, and from wave 11 so
+ * does a second train (never more than 8 groups: each one is a `crear` call).
  */
 export function elegirGrandes(ola: number, rnd: () => number = Math.random): TipoGrande[] {
   const n = Math.max(1, Math.floor(fin(ola, 1)));
   const r = () => clamp(fin(rnd(), 0.5), 0, 0.999);
   const out: TipoGrande[] = ['infanteria'];
-  if (n >= 3 && r() < 0.6) out.push('infanteria');
+  if (n >= 8 || (n >= 3 && r() < 0.6)) out.push('infanteria');
   if (n >= 2) out.push('moto');
-  if (n >= 5 && r() < 0.5) out.push('moto');
+  if (n >= 8 || (n >= 5 && r() < 0.5)) out.push('moto');
   if (n === 4 || (n > 4 && r() < 0.55)) out.push('tren');
   if (n >= 6 && (n - 6) % 4 === 0) out.push('ratonzilla');
+  if (n >= 8 && r() < Math.min(0.8, 0.3 + (n - 8) * 0.06)) out.push('infanteria');
+  if (n >= 11 && r() < Math.min(0.5, 0.15 + (n - 11) * 0.05)) out.push('tren');
   return out;
 }
 

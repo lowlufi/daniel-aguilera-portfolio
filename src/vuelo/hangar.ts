@@ -874,18 +874,95 @@ export const HANGAR: PlaneSpec[] = [
 ];
 
 /*
- * Every shot counts: whatever the plane, it carries one missile, one bomb and
- * one flare, and each reloads slowly on its own (crates and the «munición»
- * upgrade add slots, up to three). Firing is a choice, not a spray.
+ * Scarcity: every shot counts. Ammunition is finite — what the plane takes off
+ * with, what the downed mice leave behind (balloons, crates) and the resupply
+ * at the end of each wave (motor.ts, «The economy of scarcity»). Nothing
+ * reloads by itself except a slow emergency reserve of ONE round when a rack
+ * is empty (motor.ts, `pasoReserva`).
+ *
+ * So the load is each plane's identity, and it is small: [missile slots, bomb
+ * drops, flare salvos]. Fighters carry a pair of missiles, bombers the bombs,
+ * the nimble or slow-and-fat ones a second flare; nobody starts with more than
+ * two flares, and balloons can raise any rack to three (motor.ts, CAP_MAX).
+ * Remember a «missile» of the rocket planes is a whole salvo and a bomb drop
+ * releases `bombs` at once, so a 1 there is already a lot.
  */
+export type ArmaRack = 'misil' | 'bomba' | 'bengala';
+const CARGA: Record<ModeloAvion, [misil: number, bomba: number, bengala: number]> = {
+  // The squadron's own planes.
+  avioneta: [1, 1, 2], // all-rounder: forgiving, two flares
+  caza: [2, 1, 1], // the fighter: a pair of missiles
+  bombardero: [1, 2, 1], // two drops of three bombs each
+  // WWII props: unguided rocket salvos.
+  pillan: [1, 1, 2], // trainer
+  zero: [1, 1, 1], // light and bare
+  hurricane: [2, 1, 1], // tank buster: two salvos of four RP-3
+  bf109: [1, 1, 1],
+  spitfire: [1, 1, 2], // interceptor
+  mustang: [2, 1, 1], // HVAR under the wings
+  stuka: [1, 2, 1], // dive bomber
+  corsair: [2, 1, 1], // two Tiny Tims
+  p38: [1, 2, 1],
+  mosquito: [1, 2, 2], // fast bomber
+  // Attack jets.
+  a37: [1, 2, 1],
+  a4: [1, 2, 1],
+  harrier: [1, 2, 1], // one Brimstone ripple
+  a10: [1, 2, 2], // slow and tough
+  // Jet fighters.
+  f5: [2, 1, 1],
+  mig21: [2, 1, 1],
+  mirage: [2, 1, 1],
+  gripen: [2, 1, 2], // the one with the big decoy dispensers
+  rafale: [2, 2, 1], // omnirole
+  typhoon: [2, 1, 1],
+  f16: [2, 1, 1],
+  mig29: [2, 1, 1],
+  tomcat: [2, 1, 2], // two Phoenix and room for chaff
+  sukhoi: [2, 1, 2],
+  // Stealth: internal bays, short loads.
+  raptor: [2, 1, 1],
+  f35: [1, 2, 1],
+  b2: [1, 3, 1], // no gun at all: three drops of four bombs
+  // The odd ones.
+  carton: [2, 1, 2],
+  ovni: [2, 1, 1],
+};
+/**
+ * Catalogue `reload` (0.8 s nimble fighter … 1.6 s B-2) → seconds for the
+ * emergency reserve's single missile: 12.8 … 25.6 s.
+ */
+const RESERVA_MISIL = 16;
 for (const p of HANGAR) {
-  p.rack = 1;
-  p.bombRack = 1;
-  p.flareRack = 1;
-  p.reload = Math.round(p.reload * 1.8 * 100) / 100;
+  [p.rack, p.bombRack, p.flareRack] = CARGA[p.id];
+  p.reload = Math.round(p.reload * RESERVA_MISIL * 10) / 10;
 }
 
 export const especDe = (id: ModeloAvion): PlaneSpec => HANGAR.find((p) => p.id === id) ?? HANGAR[1];
+
+/**
+ * Each pilot's favourite weapon (the one of their home plane): they take at
+ * least two slots of it into whatever plane they fly. A floor, never a bonus
+ * on top, so nobody starts above two of anything but the bombers' bombs.
+ */
+export const ESPECIALIDAD: Record<Piloto, { arma: ArmaRack; texto: string }> = {
+  dui: { arma: 'misil', texto: 'Cazador: nunca despega con menos de 2 misiles' },
+  naxo: { arma: 'misil', texto: 'Artillero: nunca despega con menos de 2 cohetes o misiles' },
+  lulu: { arma: 'bengala', texto: 'Escurridiza: nunca despega con menos de 2 bengalas' },
+  almendrita: { arma: 'bomba', texto: 'Bombardera: nunca despega con menos de 2 bombas' },
+  nelo: { arma: 'bomba', texto: 'Picador: nunca despega con menos de 2 bombas' },
+};
+const PISO_ESPECIALIDAD = 2;
+
+/** The slots a plane takes off with when this pilot flies it (the plane's own load without a pilot). */
+export function cargaInicial(spec: PlaneSpec, piloto?: Piloto): Record<ArmaRack, number> {
+  const c: Record<ArmaRack, number> = { misil: spec.rack, bomba: spec.bombRack, bengala: spec.flareRack };
+  if (piloto) {
+    const k = ESPECIALIDAD[piloto].arma;
+    c[k] = Math.max(c[k], PISO_ESPECIALIDAD);
+  }
+  return c;
+}
 
 
 export type BombaInfo = { nombre: string; texto: string; desbloqueo?: Desbloqueo; soloOvni?: boolean };
@@ -919,6 +996,13 @@ function rango(d: Desbloqueo | undefined) {
   if (!d) return 0;
   return d.tipo === 'oleada' ? d.n : d.tipo === 'derribos' ? 1 + d.n / 25 : d.tipo === 'misiones' ? 1.5 + d.n : 6 + d.n;
 }
+
+/**
+ * How far into the game a plane is unlocked, 0…1: 0 for the ones free from the
+ * start, 1 for the last ones (wave 8, 150 kills, the saucer). The game leans
+ * a little harder on a player flying a better plane (motor.ts, `poder`).
+ */
+export const rangoAvion = (id: ModeloAvion) => Math.min(1, rango(especDe(id).desbloqueo) / 8);
 
 /** Short lock text for small cards: «Oleada 3», «3 ovnis». */
 export const corto = (d: Desbloqueo | undefined) =>

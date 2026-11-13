@@ -1,10 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The square game icon inset to the 72dp visible area of the 108dp adaptive canvas,
-     drawn without filtering so the pixel art stays crisp. -->
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:inset="18dp">
-    <bitmap
-        android:filter="false"
-        android:antialias="false"
-        android:src="@drawable/aviones_icono" />
-</inset>
+<!-- Full 108dp adaptive layer: the square game icon at its 72dp size in the middle,
+     its border pixels repeated out to the edge so any launcher mask (circle,
+     squircle) is filled with sky and sea instead of a flat frame. Drawn without
+     filtering so the pixel art stays crisp. Rebuild with android/icono-adaptativo.mjs. -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:filter="false"
+    android:antialias="false"
+    android:src="@drawable/ic_launcher_adaptive" />

@@ -57,6 +57,15 @@ function sonidos(publicDir: string) {
   return existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.mp3')).map((f) => `sonidos/${f}`) : [];
 }
 
+/** Files the worker caches whose names stay the same between deploys (see ICONOS in aviones-sw.js). */
+const ICONOS_APP = ['aviones-192.png', 'aviones-512.png', 'aviones-maskable-512.png', 'aviones-apple.png'];
+
+/** Content hash of a public file, or '' when it isn't there. */
+function huella(publicDir: string, rel: string) {
+  const f = path.join(publicDir, rel);
+  return existsSync(f) ? createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 16) : '';
+}
+
 /*
  * Build-time wiring for the per-route boot path, which plain index.html can't
  * express (one HTML for every route, and the CSP forbids inline scripts):
@@ -64,7 +73,9 @@ function sonidos(publicDir: string) {
  *   sends them as 103 Early Hints and the browser fetches the route's chunks and
  *   font while the HTML is still on its way, instead of after main.js runs.
  * - dist/aviones-sw.js gets the list of files the installed game needs, and a
- *   version derived from them, so it precaches them and drops stale caches.
+ *   version derived from them, so it precaches them and drops stale caches. Sounds
+ *   and icons keep their names between deploys, so their contents go into the
+ *   version too: replacing one of them alone still ships a new worker.
  */
 function rutasCriticas(): Plugin {
   let outDir = 'dist';
@@ -138,7 +149,8 @@ function rutasCriticas(): Plugin {
         if (existsSync(indexPath)) copyFileSync(indexPath, path.join(outDir, '404.html'));
         const swPath = path.join(outDir, 'aviones-sw.js');
         if (existsSync(swPath) && precache.length) {
-          const version = createHash('sha256').update(precache.join('\n')).digest('hex').slice(0, 10);
+          const sinHash = [...sonidos(publicDir), ...ICONOS_APP].map((f) => `${f}:${huella(publicDir, f)}`);
+          const version = createHash('sha256').update([...precache, ...sinHash].join('\n')).digest('hex').slice(0, 10);
           const sw = readFileSync(swPath, 'utf8')
             .replace(/const VERSION = '[^']*';/, `const VERSION = 'escuadron-dui-${version}';`)
             .replace(/const PRECACHE = \[\];/, `const PRECACHE = ${JSON.stringify(precache)};`);
@@ -158,6 +170,8 @@ export default defineConfig(() => {
       },
     },
     build: {
+      // Same baseline as tsconfig; every browser that runs the game has it.
+      target: 'es2022',
       rollupOptions: {
         output: { manualChunks },
       },

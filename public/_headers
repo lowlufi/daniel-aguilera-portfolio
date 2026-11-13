@@ -30,6 +30,9 @@
 /aviones-512.png
   Cache-Control: public, max-age=604800
 
+/aviones-maskable-512.png
+  Cache-Control: public, max-age=604800
+
 /aviones-apple.png
   Cache-Control: public, max-age=604800
 
@@ -45,6 +48,29 @@
 /og-image.png
   Cache-Control: public, max-age=604800
 
+/og-escuadron-dui.png
+  Cache-Control: public, max-age=604800
+
+# Tiny script index.html loads before first paint (shows the game's loading cover only on the game's URLs).
+/arranque.js
+  Cache-Control: public, max-age=3600, stale-while-revalidate=604800
+
+# Static legal pages (public/privacidad.html, public/terminos.html).
+/privacidad
+  Cache-Control: no-cache
+
+/terminos
+  Cache-Control: no-cache
+
+/legal.css
+  Cache-Control: public, max-age=3600, stale-while-revalidate=604800
+
+/robots.txt
+  Cache-Control: public, max-age=86400
+
+/sitemap.xml
+  Cache-Control: public, max-age=86400
+
 /index.html
   Cache-Control: no-cache
 
@@ -55,9 +81,11 @@
 /aviones
   Cache-Control: no-cache
 
+# The worker's scope is the whole site (the game is the home page). The script sits at
+# the root, so the header only states what is already the default.
 /aviones-sw.js
   Cache-Control: no-cache
-  Service-Worker-Allowed: /aviones
+  Service-Worker-Allowed: /
 
 /aviones.webmanifest
   Content-Type: application/manifest+json

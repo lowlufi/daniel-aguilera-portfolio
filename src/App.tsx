@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { ClassicRoute } from './sitio/ClassicSite';
+import { LimiteErrores, PortadaCarga } from './LimiteErrores';
 
 // Each experience lives in its own chunk: the island never downloads the
 // classic site (Lenis, videos, pages) and the classic site never downloads the
@@ -12,6 +13,9 @@ const landingPath = typeof window !== 'undefined' ? window.location.pathname : '
 const earlyGame = landingPath === '/isla' ? loadIslandGame() : null;
 const earlyVuelo = landingPath === '/' || landingPath === '/aviones' ? loadVuelo() : null;
 const earlyClassic = landingPath !== '/' && landingPath !== '/aviones' && landingPath !== '/isla' ? loadClassicSite() : null;
+// lazy() only looks at these once it renders; until then a failed download would be an
+// unhandled rejection. The promise handed to lazy() is the original, rejection included.
+for (const p of [earlyGame, earlyVuelo, earlyClassic]) p?.catch(() => {});
 const IslandGame = lazy(() => earlyGame ?? loadIslandGame());
 const VueloGame = lazy(() => earlyVuelo ?? loadVuelo());
 const ClassicSite = lazy(() => earlyClassic ?? loadClassicSite());
@@ -121,18 +125,23 @@ export default function App() {
   }, [pathname]);
 
 
+  // The composer is optional: if it fails to load, the page it opens over stays up.
   const composer = composerUsed && (
-    <Suspense fallback={null}>
-      <ContactComposer open={composerOpen} onClose={closeComposer} />
-    </Suspense>
+    <LimiteErrores silencioso>
+      <Suspense fallback={null}>
+        <ContactComposer open={composerOpen} onClose={closeComposer} />
+      </Suspense>
+    </LimiteErrores>
   );
 
   if (route === 'vuelo') {
     return (
       <div className="fixed inset-0 bg-[#92d2ff] text-[#5b4636] overflow-hidden">
-        <Suspense fallback={<div className="absolute inset-0 grid place-items-center font-cozy text-lg">Preparando el avión…</div>}>
-          <VueloGame navigate={navigate} />
-        </Suspense>
+        <LimiteErrores que="el juego">
+          <Suspense fallback={<PortadaCarga />}>
+            <VueloGame navigate={navigate} />
+          </Suspense>
+        </LimiteErrores>
       </div>
     );
   }
@@ -140,9 +149,11 @@ export default function App() {
   if (route === 'game') {
     return (
       <div className="fixed inset-0 bg-[#f6b38a] text-[#5b4636] overflow-hidden">
-        <Suspense fallback={<div className="absolute inset-0 grid place-items-center font-cozy text-lg">Cargando la isla…</div>}>
-          <IslandGame navigate={navigate} openComposer={openComposer} paused={composerOpen} />
-        </Suspense>
+        <LimiteErrores que="la isla">
+          <Suspense fallback={<div className="absolute inset-0 grid place-items-center font-cozy text-lg">Cargando la isla…</div>}>
+            <IslandGame navigate={navigate} openComposer={openComposer} paused={composerOpen} />
+          </Suspense>
+        </LimiteErrores>
         {composer}
       </div>
     );
@@ -150,17 +161,19 @@ export default function App() {
 
   return (
     <>
-      <Suspense fallback={<div className="min-h-screen bg-black" />}>
-        <ClassicSite
-          route={route}
-          pathname={pathname}
-          navigate={navigate}
-          openComposer={openComposer}
-          composerOpen={composerOpen}
-          onPlay={gameSupported ? playGame : undefined}
-          registerScrollTop={registerScrollTop}
-        />
-      </Suspense>
+      <LimiteErrores que="la página" clase="grid min-h-screen place-items-center bg-black p-6 text-center font-cozy text-white">
+        <Suspense fallback={<div className="min-h-screen bg-black" />}>
+          <ClassicSite
+            route={route}
+            pathname={pathname}
+            navigate={navigate}
+            openComposer={openComposer}
+            composerOpen={composerOpen}
+            onPlay={gameSupported ? playGame : undefined}
+            registerScrollTop={registerScrollTop}
+          />
+        </Suspense>
+      </LimiteErrores>
       <div className="font-sans text-white">{composer}</div>
     </>
   );

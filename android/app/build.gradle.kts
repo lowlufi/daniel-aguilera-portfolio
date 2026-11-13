@@ -14,6 +14,17 @@ val firmaFile = file(
         ?: "${System.getProperty("user.home")}/.android/escuadron-dui-keystore.properties"
 )
 val firma = Properties().apply { if (firmaFile.isFile) firmaFile.inputStream().use { load(it) } }
+val hayFirma = firma.getProperty("storeFile") != null
+
+/*
+ * Google Play rejects a versionCode it has already seen, so every upload needs a
+ * higher one: ESCUADRON_VERSION_CODE=5 ESCUADRON_VERSION_NAME=1.4 (build-apk.mjs
+ * sets them from --version-code / --version-name). The fallbacks keep a plain
+ * local build working.
+ */
+val codigoVersion = (System.getenv("ESCUADRON_VERSION_CODE")?.takeIf { it.isNotBlank() } ?: "4").toIntOrNull()
+    ?: throw GradleException("ESCUADRON_VERSION_CODE debe ser un número entero")
+val nombreVersion = System.getenv("ESCUADRON_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.3"
 
 android {
     namespace = "cl.danieleduardo.escuadrondui"
@@ -23,8 +34,8 @@ android {
         applicationId = "cl.danieleduardo.escuadrondui"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = codigoVersion
+        versionName = nombreVersion
     }
 
     signingConfigs {
@@ -59,6 +70,30 @@ android {
 
     packaging {
         resources.excludes += listOf("META-INF/*.version", "kotlin/**", "DebugProbesKt.bin")
+    }
+
+    bundle {
+        // One language and one set of art for every phone: nothing worth splitting, and
+        // the game must be complete offline right after the install.
+        language { enableSplit = false }
+        density { enableSplit = false }
+    }
+}
+
+/*
+ * Without the signing file Gradle still writes app-release.aab (and an unsigned APK)
+ * under the usual name. Stop before that: an unsigned bundle is useless for Play.
+ */
+gradle.taskGraph.whenReady {
+    val release = allTasks.filter { it.project == project }.map { it.name }.firstOrNull {
+        (it.startsWith("assemble") || it.startsWith("bundle") || it.startsWith("package") || it.startsWith("sign")) &&
+            it.endsWith("Release")
+    }
+    if (release != null && !hayFirma) {
+        throw GradleException(
+            "Falta la firma de release para «$release»: no existe ${firmaFile.path} o no define storeFile. " +
+                "Indica otra ruta con ESCUADRON_KEYSTORE_PROPERTIES."
+        )
     }
 }
 

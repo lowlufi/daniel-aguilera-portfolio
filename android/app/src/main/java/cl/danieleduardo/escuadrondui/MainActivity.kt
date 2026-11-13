@@ -9,7 +9,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.Log
+import android.view.Display
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -44,6 +48,19 @@ class MainActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private lateinit var cargador: WebViewAssetLoader
     private var ultimoAtras = 0L
+
+    /** Refresh rate asked from the display, read by the page through the bridge. */
+    @Volatile
+    private var hzPantalla = 60f
+
+    private val vibrador: Vibrator? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (getSystemService(VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            getSystemService(VIBRATOR_SERVICE) as? Vibrator
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,7 +103,38 @@ class MainActivity : ComponentActivity() {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
         }
+        pedirTasaAlta()
         ocultarBarras()
+    }
+
+    /**
+     * Asks for the panel's fastest mode at the current resolution (90/120/144 Hz).
+     * Without it many phones keep an app's window, and so the WebView's
+     * requestAnimationFrame, at 60 Hz. The system may still refuse (battery saver,
+     * a user setting that forces 60 Hz), so the game measures the real rate itself.
+     */
+    private fun pedirTasaAlta() {
+        try {
+            val pantalla: Display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display ?: return
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            }
+            val actual = pantalla.mode
+            val mejor = pantalla.supportedModes
+                .filter { it.physicalWidth == actual.physicalWidth && it.physicalHeight == actual.physicalHeight }
+                .maxByOrNull { it.refreshRate } ?: actual
+            hzPantalla = mejor.refreshRate
+            val attrs = window.attributes
+            if (attrs.preferredDisplayModeId != mejor.modeId || attrs.preferredRefreshRate != mejor.refreshRate) {
+                attrs.preferredDisplayModeId = mejor.modeId
+                attrs.preferredRefreshRate = mejor.refreshRate
+                window.attributes = attrs
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "no se pudo pedir la tasa alta de refresco", e)
+        }
     }
 
     /** Immersive sticky: bars hidden, a swipe shows them briefly over the game. */
@@ -111,8 +159,14 @@ class MainActivity : ComponentActivity() {
             isHapticFeedbackEnabled = false
             isLongClickable = false
             setOnLongClickListener { true }
+            isSoundEffectsEnabled = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+            }
+            // Android 15+ picks the refresh rate per view on adaptive panels: without a
+            // vote a WebView that looks idle to the system can be dropped to 60 Hz.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
             }
 
             settings.apply {
@@ -125,6 +179,9 @@ class MainActivity : ComponentActivity() {
                 displayZoomControls = false
                 useWideViewPort = true
                 loadWithOverviewMode = true
+                setSupportMultipleWindows(false)
+                javaScriptCanOpenWindowsAutomatically = false
+                setNeedInitialFocus(false)
                 allowFileAccess = false
                 allowContentAccess = false
                 setGeolocationEnabled(false)
@@ -202,13 +259,52 @@ class MainActivity : ComponentActivity() {
         fun salir() {
             runOnUiThread { finish() }
         }
+
+        /** One buzz of `ms` milliseconds; 0 cancels. Mirrors `navigator.vibrate(ms)`. */
+        @JavascriptInterface
+        fun vibrar(ms: Int) = this@MainActivity.vibrar(longArrayOf(ms.toLong()))
+
+        /** `"40,60,40"` = buzz, pause, buzz… in milliseconds, like `navigator.vibrate([..])`. */
+        @JavascriptInterface
+        fun vibrarPatron(csv: String) =
+            this@MainActivity.vibrar(csv.split(',').take(MAX_PATRON).mapNotNull { it.trim().toLongOrNull() }.toLongArray())
+
+        /** Refresh rate (Hz) the activity asked for; the page still measures the real one. */
+        @JavascriptInterface
+        fun tasaPantalla(): Float = hzPantalla
+    }
+
+    /** `tiempos` alternates buzz and pause, starting with a buzz. */
+    private fun vibrar(tiempos: LongArray) {
+        val v = vibrador ?: return
+        val t = LongArray(tiempos.size) { tiempos[it].coerceIn(0L, MAX_VIBRAR_MS) }
+        try {
+            if (!v.hasVibrator()) return
+            if (t.none { it > 0L }) {
+                v.cancel()
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                v.vibrate(
+                    if (t.size == 1) VibrationEffect.createOneShot(t[0], VibrationEffect.DEFAULT_AMPLITUDE)
+                    else VibrationEffect.createWaveform(longArrayOf(0L) + t, -1),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                if (t.size == 1) v.vibrate(t[0]) else v.vibrate(longArrayOf(0L) + t, -1)
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "vibración rechazada", e)
+        }
     }
 
     private fun esRutaDelJuego(path: String?) = path.isNullOrEmpty() || path in RUTAS_JUEGO
 
     /** A same-origin URL of the app maps to the same page on the real site. */
     private fun externa(uri: Uri): String =
-        if (uri.host == DOMINIO) "$SITIO${uri.encodedPath ?: "/"}${uri.encodedQuery?.let { "?$it" } ?: ""}"
+        if (uri.host == DOMINIO) {
+            "$SITIO${uri.encodedPath ?: "/"}${uri.encodedQuery?.let { "?$it" } ?: ""}${uri.encodedFragment?.let { "#$it" } ?: ""}"
+        }
         else uri.toString()
 
     private fun abrirExterno(url: String) {
@@ -259,6 +355,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         webView.resumeTimers()
         webView.onResume()
+        // The mode list changes when the phone is folded or moved to another display.
+        pedirTasaAlta()
         ocultarBarras()
     }
 
@@ -278,6 +376,8 @@ class MainActivity : ComponentActivity() {
         private const val SITIO = "https://danieleduardo.cl"
         private const val PUENTE = "AppAndroid"
         private const val DOBLE_ATRAS_MS = 1500L
+        private const val MAX_VIBRAR_MS = 2000L
+        private const val MAX_PATRON = 16
         private val RUTAS_JUEGO = setOf("/", "/aviones", "/aviones/", "/index.html")
 
         private const val SCRIPT_INICIO = "window.__appAndroid = true;"

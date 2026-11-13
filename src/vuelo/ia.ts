@@ -13,7 +13,16 @@ import { hyp } from './vec';
  *
  * Difficulty grows smoothly with the wave: `nivelIA(ola)` goes 0 → ~1 and
  * tunes reaction time, how many mice dodge at all, how far apart they keep,
- * how hard they sprint, firing range and salvo rate.
+ * how hard they sprint, firing range and salvo rate. The engine can sharpen
+ * it a little against a player who has grown strong (`Vista.agudeza`) and
+ * sets the convoy's pace (`Vista.ritmo`), so every prediction in here (bomb
+ * dodging, gaps, scattering) works with the speed the vehicles really drive at.
+ *
+ * What the mice do together: salvos from both sides of the plane with mixed
+ * weapons (crossfire), the herd opening up around where a bomb will land, and
+ * the anti-aircraft vehicles (SAM, tank, frigate) standing guard over the
+ * convoy: when the plane works it over near them they react faster, reach
+ * further and reload sooner for a few seconds.
  */
 
 export type Vista = {
@@ -28,6 +37,14 @@ export type Vista = {
   viento?: number;
   /** Optional: the plane's hit radius (aerial enemies use it to know when they rammed it). */
   radioAvion?: number;
+  /**
+   * Optional: the convoy's pace, a multiplier on every vehicle's speed (the engine's
+   * pressure dial; 1 if missing). Applied in here, ONCE: the engine drives the vehicles
+   * at `Orden.velocidad` as it comes.
+   */
+  ritmo?: number;
+  /** Optional: extra AI level, 0…0.25, added to `nivelIA(ola)` (a strong player meets sharper mice). */
+  agudeza?: number;
 };
 
 export type Orden = {
@@ -41,10 +58,22 @@ export type Orden = {
   esquivar?: boolean;
   /** Reload multiplier for the next shot (1 normal, < 1 faster in high waves). */
   cadencia?: number;
+  /**
+   * True while the plane is a target at all (in range, clear line), reloaded or not.
+   * The engine holds the reload a moment above zero while this is false, so vehicles
+   * that come into range together don't all fire in the same frame.
+   */
+  blanco?: boolean;
+  /** True on the frame an anti-aircraft vehicle goes on guard over the convoy (for a "!" over it). */
+  alerta?: boolean;
 };
 
-/** `hp` is optional: with it, a badly damaged mouse looks for cover / backs off. */
-export type VehiculoIA = { id: number; kind: string; x: number; y: number; vx: number; fireT: number; hp?: number };
+/**
+ * `hp` is optional: with it, a badly damaged mouse looks for cover / backs off.
+ * `mem` is the same memory object passed to `pensar`: with it, `coordinarSalva`
+ * reads the last verdict of "can I shoot" instead of working it out again.
+ */
+export type VehiculoIA = { id: number; kind: string; x: number; y: number; vx: number; fireT: number; hp?: number; mem?: Record<string, number> };
 
 /* ── Tuning per vehicle ─────────────────────────────────────────────────── */
 
@@ -81,6 +110,19 @@ const hash01 = (n: number, s = 0) => {
 export function nivelIA(ola: number): number {
   return 1 - Math.exp(-Math.max(0, fin(ola, 1) - 1) / 4);
 }
+/** The level the vehicles think with: the wave's, plus what the engine adds for a strong player. Still 0…1. */
+export function nivelVista(vista: Vista): number {
+  return clamp(nivelIA(vista.ola) + clamp(fin(vista.agudeza ?? 0), 0, 0.25), 0, 1);
+}
+/**
+ * How high above a vehicle the plane is still a target for the long-range
+ * missiles, px, at level 0 and at level 1 (balance: the first waves leave the
+ * high sky alone, later on there's no flying over the convoy for free). It is a
+ * world distance, the same on every screen and zoom.
+ */
+export const ALTO_TIRO: readonly [number, number] = [420, 1500];
+/** The vehicles that guard the convoy against the plane. */
+const ANTIAEREO: Record<string, true> = { sam: true, tanque: true, fragata: true };
 
 /* ── Threat prediction ──────────────────────────────────────────────────── */
 
@@ -220,18 +262,22 @@ export function adelanto(
   return { x: px(t), y: py(t), t };
 }
 
-function tiro(v: VehiculoIA, vista: Vista, k: number, acel?: { ax: number; ay: number }) {
+function tiro(v: VehiculoIA, vista: Vista, k: number, acel?: { ax: number; ay: number }, paraguas = 1) {
   const F = ficha(v.kind);
   const a = vista.avion;
   const oy = v.y + F.canon;
+  const alcance = F.alcance * lerp(1, 1.25, k) * paraguas;
+  // Out of reach sideways (most of the convoy, most of the time): nothing else to work out.
+  if (!a.vivo || Math.abs(a.x - v.x) >= alcance) return { punto: { x: a.x, y: a.y }, ok: false };
   const p = adelanto(v.x, oy, F.velBala * lerp(1, 1.1, k), a, acel && { ax: acel.ax * k, ay: acel.ay * k });
-  const alcance = F.alcance * lerp(1, 1.25, k);
   const dist = hyp(a.x - v.x, a.y - oy);
-  const libre = lineaLibre(v.x, oy, p.x, p.y, vista.suelo) || lineaLibre(v.x, oy, a.x, a.y, vista.suelo);
   // A plane high above is still a target: the long-range missiles climb
-  // after it (more so in later waves), so flying high is no free escape.
-  const arriba = Math.abs(a.x - v.x) < alcance * 0.9 && a.y - oy < lerp(1400, 3000, k);
-  return { punto: { x: p.x, y: p.y }, ok: a.vivo && (dist < alcance || arriba) && p.y > oy - 10 && libre };
+  // after it (higher in later waves), so flying high is no free escape.
+  const arriba = Math.abs(a.x - v.x) < alcance * 0.9 && a.y - oy < lerp(ALTO_TIRO[0], ALTO_TIRO[1], k);
+  // The line of fire walks the ground between the two: only once everything cheaper says yes.
+  const ok = (dist < alcance || arriba) && p.y > oy - 10 &&
+    (lineaLibre(v.x, oy, p.x, p.y, vista.suelo) || lineaLibre(v.x, oy, a.x, a.y, vista.suelo));
+  return { punto: { x: p.x, y: p.y }, ok };
 }
 
 /* ── The brain ──────────────────────────────────────────────────────────── */
@@ -242,11 +288,13 @@ function tiro(v: VehiculoIA, vista: Vista, k: number, acel?: { ax: number; ay: n
  */
 export function pensar(v: VehiculoIA, vista: Vista, memoria: Record<string, number>): Orden {
   const F = ficha(v.kind);
-  const k = nivelIA(vista.ola);
+  const k = nivelVista(vista);
   const t = vista.t;
   const a = vista.avion;
   const boss = v.kind === 'margarita' || v.kind === 'portaaviones';
-  const base = F.vel * Math.min(1.5, 1 + (vista.ola - 1) * 0.05);
+  // The whole speed-up is here (the wave's and the engine's pace): what this returns is what the
+  // vehicle drives at, so `avance`, the gap to the one ahead and the dodges see the real speed.
+  const base = F.vel * Math.min(1.5, 1 + (vista.ola - 1) * 0.05) * clamp(fin(vista.ritmo ?? 1, 1), 0.5, 2);
 
   // 1. Cruise: drive to the pantry; sprint when the plane is far or behind us.
   let vd = -base;
@@ -270,12 +318,49 @@ export function pensar(v: VehiculoIA, vista: Vista, memoria: Record<string, numb
   if (sobre && k > 0.15 && !boss) memoria.dispersa = t + 1.2;
   if ((memoria.dispersa ?? -1) > t) vd = (v.id & 1) === 0 ? -base * lerp(1.4, 1.8, k) : base * 0.3;
 
+  // 3a. Bombs away: the herd opens up around where it will land. Those who'd end up just
+  // ahead of the impact run on, those just behind hold back, so one bomb finds one mouse,
+  // not three. Whoever sits right under it doesn't get out this way (that takes the real
+  // dodge of step 4, for the alert ones): a well-placed bomb is still a hit.
+  if (!boss && k > 0.3 && (vista.bombas.length || vista.misilesJugador.length) && hash01(v.id, 13) < lerp(0.15, 0.6, k)) {
+    let z0: Amenaza | null = null;
+    let d0 = 0;
+    for (const z of amenazas(vista)) {
+      if (z.t > 2.6) continue;
+      const dz = v.x + v.vx * z.t - z.x;
+      const lejos = Math.abs(dz) - F.medio;
+      if (lejos > z.r * 0.45 && lejos < z.r + 60 && (!z0 || z.t < z0.t)) {
+        z0 = z;
+        d0 = dz;
+      }
+    }
+    if (!z0) memoria.manada = -1;
+    else {
+      if ((memoria.manada ?? -1) < 0) memoria.manada = t;
+      if (t - memoria.manada >= lerp(0.5, 0.25, k)) vd = d0 < 0 ? Math.min(vd, -base * lerp(1.3, 1.6, k)) : Math.max(vd, base * 0.2);
+    }
+  }
+
+  // 3c. Anti-aircraft on guard: the plane working the convoy over near a SAM, a tank or
+  // a frigate (diving low, or with bombs in the air) wakes it up for a few seconds: it
+  // stops looking for cover, reacts faster, reaches further and reloads sooner.
+  let alerta = false;
+  if (ANTIAEREO[v.kind] && k > 0.2 && a.vivo) {
+    let ataca = Math.abs(dx) < 340 && a.y - v.y < 260 && a.vy < -20;
+    if (!ataca) for (const b of vista.bombas) if (Math.abs(b.x + b.vx - v.x) < 320) ataca = true;
+    if (ataca) {
+      alerta = (memoria.guardia ?? -1) <= t;
+      memoria.guardia = t + 3;
+    }
+  }
+  const guardia = (memoria.guardia ?? -1) > t;
+
   // 3b. Cover: a hurt mouse (and, later on, the canny ones while reloading)
   // pulls into a dip where a hill masks it from the plane, holds a few
   // seconds, then carries on. Hurt and with no cover: it backs off.
   if (memoria.hp0 === undefined && v.hp !== undefined) memoria.hp0 = v.hp;
   const danado = v.hp !== undefined && (memoria.hp0 ?? 0) > 0 && v.hp < memoria.hp0 * 0.6;
-  const astuto = hash01(v.id, 11) < lerp(0, 0.5, k) && v.fireT > 1.5;
+  const astuto = !guardia && hash01(v.id, 11) < lerp(0, 0.5, k) && v.fireT > 1.5;
   const acercandose = a.vivo && a.y - v.y < 900 && (Math.abs(dx) < 140 || (Math.abs(dx) < 380 && Math.sign(-dx) === Math.sign(a.vx || -dx)));
   if (!boss && (danado || astuto) && acercandose && (memoria.cubBloq ?? -1) < t && (memoria.dispersa ?? -1) <= t) {
     if (t >= (memoria.cubRe ?? -1)) {
@@ -312,7 +397,7 @@ export function pensar(v: VehiculoIA, vista: Vista, memoria: Record<string, numb
   // 4. Dodge what's falling on us (ballistic prediction + a little search over speeds).
   let esquivar = false;
   const talento = hash01(v.id, 7);
-  const atento = talento < lerp(0.3, 0.6, k);
+  const atento = talento < lerp(0.3, 0.65, k);
   const reaccion = lerp(0.4, 0.06, k) * (0.6 + 0.8 * hash01(v.id, 3));
   const peligros = atento ? amenazas(vista).filter((z) => z.t < 3.5 && Math.abs(z.x - (v.x + v.vx * z.t)) < F.medio + z.r + 50) : [];
   const libreCon = (vx: number) => {
@@ -368,44 +453,58 @@ export function pensar(v: VehiculoIA, vista: Vista, memoria: Record<string, numb
     memoria.avy = a.vy;
     memoria.avT = t;
   } else if (Number.isFinite(memoria.aax)) acel = { ax: memoria.aax, ay: memoria.aay };
-  const tr = tiro(v, vista, k, acel);
+  const tr = tiro(v, vista, k, acel, guardia ? 1.2 : 1);
   if (!tr.ok) memoria.visto = -1;
   else if ((memoria.visto ?? -1) < 0) memoria.visto = t;
-  const reaccionTiro = lerp(0.7, 0.25, k) * (0.8 + 0.4 * hash01(v.id, 5));
+  const reaccionTiro = lerp(0.7, 0.25, k) * (0.8 + 0.4 * hash01(v.id, 5)) * (guardia ? 0.4 : 1);
   return {
     velocidad: fin(vd),
     disparar: tr.ok && v.fireT <= 0 && t - memoria.visto >= reaccionTiro,
     apuntarA: tr.punto,
     esquivar,
-    cadencia: lerp(1, 0.7, k),
+    cadencia: lerp(1, 0.7, k) * (guardia ? 0.75 : 1),
+    blanco: tr.ok,
+    alerta,
   };
 }
 
 /* ── Coordinated salvos ─────────────────────────────────────────────────── */
 
+/** Nothing to fire: one shared empty set (the caller only reads it). */
+const SIN_SALVA: Set<number> = new Set();
+
 /**
- * Picks 2–3 vehicles that should fire together right now: one on each side
- * of the plane when possible (crossfire boxes it in), otherwise the closest
- * ones. Vehicles whose reload is nearly done (fireT ≤ 1.2 s) are hurried up
- * to join. Pass `mem` (one object for the whole game, e.g. `{ ultima: -99 }`)
- * so salvos keep a pause between them. Returns the ids; fire them all this
- * frame (aim with `apuntarSalva`) and reset their fireT.
+ * Picks the vehicles that should fire together right now: 2 at first, 3 from
+ * wave 4, 4 from wave 10. One on each side of the plane when possible
+ * (crossfire boxes it in), then the closest ones, weapons mixed when there is a
+ * choice (flak and missiles together: one flare doesn't answer both). Vehicles
+ * whose reload is nearly done (fireT ≤ 1.2 s) are hurried up to join. Pass
+ * `mem` (one object for the whole game, e.g. `{ ultima: -99 }`) so salvos keep
+ * a pause between them. Returns the ids; fire them all this frame (the first
+ * one at the lead point, the others fanned out as in `apuntarSalva`) and reset
+ * their fireT. Don't keep or change the returned set.
  */
 export function coordinarSalva(vehiculos: VehiculoIA[], vista: Vista, t: number, mem?: { ultima: number }): Set<number> {
-  const out = new Set<number>();
-  if (vista.ola < 2 || !vista.avion.vivo) return out;
-  const k = nivelIA(vista.ola);
-  if (mem && t - mem.ultima < lerp(6, 2.4, k)) return out;
+  if (vista.ola < 2 || !vista.avion.vivo) return SIN_SALVA;
+  const k = nivelVista(vista);
+  if (mem && t - mem.ultima < lerp(6, 2.4, k)) return SIN_SALVA;
   const a = vista.avion;
-  const listos = vehiculos.filter((v) => v.kind !== 'margarita' && v.kind !== 'portaaviones' && v.fireT <= 1.2 && tiro(v, vista, k).ok);
-  if (listos.length < 2) return out;
+  // "Can shoot" as each vehicle's own brain last saw it (`mem.visto`), when the engine passes the memory along.
+  const listo = (v: VehiculoIA) =>
+    v.kind !== 'margarita' && v.kind !== 'portaaviones' && v.fireT <= 1.2 && (v.mem ? (v.mem.visto ?? -1) >= 0 : tiro(v, vista, k).ok);
+  let n = 0;
+  for (const v of vehiculos) if (listo(v) && ++n >= 2) break;
+  if (n < 2) return SIN_SALVA;
   const cerca = (v: VehiculoIA) => hyp(v.x - a.x, v.y - a.y);
-  listos.sort((p, q) => cerca(p) - cerca(q));
+  const listos = vehiculos.filter(listo).sort((p, q) => cerca(p) - cerca(q));
   const izq = listos.find((v) => v.x < a.x - 20);
   const der = listos.find((v) => v.x > a.x + 20);
   const elegidos: VehiculoIA[] = izq && der ? [izq, der] : listos.slice(0, 2);
-  const max = vista.ola >= 4 ? 3 : 2;
+  const max = vista.ola >= 10 ? 4 : vista.ola >= 4 ? 3 : 2;
+  // The rest: first a kind not in the salvo yet, then whoever is closest.
+  for (const v of listos) if (elegidos.length < max && !elegidos.includes(v) && !elegidos.some((e) => e.kind === v.kind)) elegidos.push(v);
   for (const v of listos) if (elegidos.length < max && !elegidos.includes(v)) elegidos.push(v);
+  const out = new Set<number>();
   for (const v of elegidos) out.add(v.id);
   if (mem) mem.ultima = t;
   return out;

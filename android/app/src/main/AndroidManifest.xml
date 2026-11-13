@@ -3,6 +3,13 @@
 
     <!-- The game is fully offline; no INTERNET permission is needed. -->
 
+    <!-- Haptics: navigator.vibrate() inside the WebView and the AppAndroid.vibrar bridge. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Playable with keyboard and mouse (Chromebooks, tablets with a dock, DeX):
+         don't let Google Play hide the game from devices without a touchscreen. -->
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
     <application
         android:allowBackup="true"
         android:hardwareAccelerated="true"

@@ -20,8 +20,16 @@
  *    red "lock" blink.
  *  - Pairs: with 2+ fighters alive, odd ones fly as wingmen: formation while
  *    nothing happens, BRACKET the plane (other side of its path) while the
- *    leader attacks, and pounce when the plane commits on the leader.
- *  - Terrain look-ahead (never into the hills), the ceiling respected, and
+ *    leader attacks, and pounce when the plane commits on the leader. A
+ *    wingman that just bracketed waits a few seconds before doing it again.
+ *  - Locked by the plane's seeker (the engine says so): a break turn before
+ *    the missile leaves the rail, once every few seconds.
+ *  - The better pilots come round to the plane's tail from above instead of
+ *    meeting it head-on, and never hang on the engine after a plane high above.
+ *  - Glued to by the plane: the rookies extend away; the good ones scissor or
+ *    reverse and take a snap shot (always after the nose light blinks).
+ *  - Terrain look-ahead (never into the hills), the ceiling respected, the
+ *    other fighters avoided (also on a collision course a moment ahead), and
  *    the commanded direction turns at a skill-limited rate: no snaps.
  *
  * Skill `hab` 0…1 grows with the wave; Margarita (`jefa`) is 1 and adds
@@ -87,6 +95,12 @@ export type Caza = {
   fintaT: number;
   /** Pursuit in use (for debugging): 'lead' | 'pure' | 'lag'. */
   pers: string;
+  /** Seconds until this wingman may bracket again (armed when a bracket ends). */
+  bracketCd: number;
+  /** Lock break: seconds the plane's seeker has been on us, the break in progress, and the pause to the next one. */
+  fijadoT: number;
+  rompeT: number;
+  rompeCd: number;
   /** performance.now() of the last step (implicit registry when no `todos`). */
   ultimo: number;
 };
@@ -99,7 +113,12 @@ export type Amenaza = { x: number; y: number; vx: number; vy: number };
 const VEL_BALA = 330;
 export const PUNTOS = 350;
 export const RADIO = 8;
-/** Range the fighters like to fight from (they shoot from here), the one where they break off, and a hard floor. */
+/**
+ * Range the fighters like to fight from (they shoot from here), the one where
+ * they break off, and a hard floor. The last two are the rookies' numbers: they
+ * shrink with skill (down to 105 and 75 px for an ace; Margarita 100 and 70),
+ * so hugging a good pilot is no longer a safe place to be.
+ */
 const DIST_TIRO = 240;
 const DIST_MIN = 150;
 const DIST_DURA = 115;
@@ -114,9 +133,16 @@ const ahora = () => (typeof performance !== 'undefined' ? performance.now() : Da
 
 let ids = 0;
 
-/** How many fighters a wave brings (none before wave 3). */
+/**
+ * How many fighters a wave brings: none on the first, one rookie on waves 2
+ * and 3, 2 at waves 4–5, 6 at wave 9, 10 at wave 13, 12 from wave 16 on. The
+ * game adds more per lap of the maps and for a strong player, sends them in
+ * pairs and threes, and caps how many fly at once and per wave (motor.ts:
+ * `cazasExtra`, `maxCazas`, `CAZAS_POR_OLEADA`).
+ */
 export function cuantos(oleada: number): number {
-  return oleada < 3 ? 0 : Math.min(6, 1 + Math.floor((oleada - 3) / 1.5));
+  const n = fin(oleada, 1);
+  return n < 2 ? 0 : n < 4 ? 1 : Math.min(12, 2 + Math.floor((n - 4) * 0.9));
 }
 
 /**
@@ -148,7 +174,9 @@ export function crear(x: number, y: number, haciaDerecha: boolean, oleada: numbe
   const a = FV.nuevoAvion(m, x, y, haciaDerecha);
   const w = Math.max(0, fin(oleada, 3) - 3);
   // Skill climbs every wave (aim, energy management, defensive breaks), close to an ace by wave 12.
-  const hab = jefa ? 1 : clamp(0.22 + w * 0.085 + (agresivo ? 0.12 : 0), 0.2, 0.97);
+  // Before wave 3 it's a rookie: slower to react, wider aim, the simplest pursuit.
+  const novato = fin(oleada, 3) < 3 ? 0.1 : 0;
+  const hab = jefa ? 1 : clamp(0.22 + w * 0.085 + (agresivo ? 0.12 : 0) - novato, 0.12, 0.97);
   const hp = jefa ? 16 + Math.min(12, w * 0.9) : agresivo ? 1.5 + Math.min(0.9, w * 0.1) : 2.4 + Math.min(2.1, w * 0.2);
   return {
     id: ++ids, a, modelo: m, hp, hpMax: hp,
@@ -157,6 +185,7 @@ export function crear(x: number, y: number, haciaDerecha: boolean, oleada: numbe
     ...(jefa ? { jefa: true } : {}),
     hab, modo: 'ataque', modoT: 0, decT: 0.3, defT: 0, dir: a.rumbo, sentido: 0, aviso: 0, avisoMisil: 0,
     jinkT: 0, lado: Math.random() < 0.5 ? 1 : -1, fintaT: 0, pers: 'pure', ultimo: ahora(),
+    bracketCd: 0, fijadoT: 0, rompeT: 0, rompeCd: 0,
   };
 }
 
@@ -173,7 +202,8 @@ function vivos(c: Caza): Caza[] {
     if (o.hp <= 0 || t - o.ultimo > 400) registro.delete(o);
     else out.push(o);
   }
-  return out;
+  // In id order, like the engine's own list (the pairs go by it).
+  return out.sort((p, q) => p.id - q.id);
 }
 
 /* ── Geometry helpers ───────────────────────────────────────────────────── */
@@ -210,6 +240,8 @@ function misilCercano(a: Avion, misiles?: readonly Amenaza[]): { ttg: number; an
 
 function poner(c: Caza, m: Modo, t: number) {
   if (c.modo !== m) {
+    // Out of a bracket by any door (in position, time up, pounce, defence…): a pause before the next one.
+    if (c.modo === 'bracket') c.bracketCd = lerp(6, 4, c.hab);
     if (m === 'defensa') {
       c.defT = 0;
       // Margarita sells a break the wrong way first.
@@ -229,17 +261,24 @@ function poner(c: Caza, m: Modo, t: number) {
  *    it the fighters find each other through an internal registry.
  *  - `misiles`: the player's missiles in flight (missile defence: beam, then
  *    a last-ditch break). Without it they only react to the plane's nose.
+ *  - `puedeMisil`: false while the engine's budget of guided missiles after the
+ *    plane is full: the mouse doesn't even start the lock blink (Margarita is
+ *    exempt: her missiles are part of her pattern).
+ *  - `fijado`: the plane's seeker is locking on to this fighter (it breaks).
+ * `todos` must come in id order (the engine's list does: fighters are pushed as
+ * they are made), the pairs are read off it without sorting.
  */
 export function paso(
   c: Caza, jugador: Movil, vivo: boolean, dt: number, suelo: Suelo, techo: number, oleada: number,
-  todos?: readonly Caza[], misiles?: readonly Amenaza[],
+  todos?: readonly Caza[], misiles?: readonly Amenaza[], puedeMisil = true, fijado = false,
 ): Orden {
   const out: Orden = { disparos: [], misil: false };
   const a = c.a;
   dt = clamp(fin(dt), 0, 0.1);
   c.flash = Math.max(0, c.flash - dt);
   c.fogonazo = Math.max(0, c.fogonazo - dt);
-  const lista = todos ? todos.filter((o) => o.hp > 0) : vivos(c);
+  // No filtered copy (this runs for every fighter, 120 times a second): the dead are skipped where the list is read.
+  const lista: readonly Caza[] = todos ?? vivos(c);
   if (todos) c.ultimo = ahora();
   if (dt === 0) return out;
 
@@ -248,6 +287,9 @@ export function paso(
   const vCorner = clamp(vStall * Math.sqrt(pa.cargaMax), pa.velCrucero * 0.75, pa.velMax * 0.8);
   const h = c.hab;
   const jr = jugador as Movil & { rumbo?: number };
+  // How close is too close: the better the pilot, the nearer it dares to fight (never a ram: RADIO is 8).
+  const distMin = c.jefa ? 100 : lerp(DIST_MIN, 105, h);
+  const distDura = c.jefa ? 70 : lerp(DIST_DURA, 75, h);
 
   const dx = jugador.x - a.x, dy = jugador.y - a.y;
   // Where the two will be in a moment: at merge speeds the break has to start early.
@@ -275,9 +317,17 @@ export function paso(
   // Wingman: odd ones in id order fly with the one before.
   let lider: Caza | null = null;
   if (!c.jefa) {
-    const par = lista.filter((o) => !o.jefa).sort((p, q) => p.id - q.id);
-    const i = par.indexOf(c);
-    if (i > 0 && i % 2 === 1) lider = par[i - 1];
+    let i = 0;
+    let previo: Caza | null = null;
+    for (const o of lista) {
+      if (o.jefa || o.hp <= 0) continue;
+      if (o === c) {
+        if (i % 2 === 1) lider = previo;
+        break;
+      }
+      previo = o;
+      i++;
+    }
   }
 
   // ── Decide (with a reaction time that shrinks with skill) ──
@@ -285,6 +335,10 @@ export function paso(
   c.decT -= dt;
   c.defT += c.modo === 'defensa' || c.modo === 'tijera' ? dt : 0;
   c.fintaT = Math.max(0, c.fintaT - dt);
+  c.bracketCd = Math.max(0, c.bracketCd - dt);
+  c.rompeT = Math.max(0, c.rompeT - dt);
+  c.rompeCd = Math.max(0, c.rompeCd - dt);
+  c.fijadoT = fijado && vivo ? c.fijadoT + dt : 0;
   const amenaza = vivo ? misilCercano(a, misiles) : null;
   if (amenaza && amenaza.ttg < 0.6 && c.modo !== 'evasion') c.decT = Math.min(c.decT, lerp(0.25, 0.05, h));
   if (c.decT <= 0) {
@@ -292,7 +346,10 @@ export function paso(
     const bajoAtaque = pAta < lerp(0.35, 0.55, h) && d < lerp(250, 400, h) && cola < 1.35;
     const sobrepaso = ata > 1.75 && d < 190;
     // Too close for a real fighter pilot: break off and open the range before coming back.
-    const muyCerca = (d < DIST_MIN && cierre > -20) || dFut < DIST_MIN;
+    const muyCerca = (d < distMin && cierre > -20) || dFut < distMin;
+    // The plane's seeker is on us: after a moment to notice (shorter for the aces), break. Rookies don't.
+    const rompe = c.fijadoT > lerp(0.7, 0.2, h) && c.rompeCd <= 0 && (c.jefa || h > 0.3) && d < 520;
+    const enBracket = c.modo === 'bracket';
     const liderEnganchado = lider && hyp(lider.a.x - jugador.x, lider.a.y - jugador.y) < 460 && ['ataque', 'reversa', 'yoyo'].includes(lider.modo);
     if (!vivo) poner(c, 'retirada', 1);
     else if (amenaza && amenaza.ttg < lerp(0.9, 1.8, h)) poner(c, 'evasion', 0.7);
@@ -302,23 +359,38 @@ export function paso(
       if ((c.modo === 'defensa' || c.modo === 'tijera') && c.defT > lerp(2.4, 1.1, h) && d < 230 && h > 0.3) {
         if (c.modo !== 'tijera') poner(c, 'tijera', 4);
       } else if (c.modo !== 'defensa' && c.modo !== 'tijera') poner(c, 'defensa', 2);
+    } else if (c.rompeT > 0) {
+      // Hold the lock break to its end.
+      if (c.modo !== 'defensa' && c.modo !== 'tijera') poner(c, 'defensa', c.rompeT);
+    } else if (rompe) {
+      c.rompeT = lerp(0.9, 1.4, h);
+      c.rompeCd = c.rompeT + lerp(7, 4, h);
+      poner(c, 'defensa', c.rompeT);
     } else if ((c.modo === 'extension' || c.modo === 'yoyo' || c.modo === 'reversa') && c.modoT > 0) {
       // A finished extension ends early once there's room to turn back in.
       if (c.modo === 'extension' && d > lerp(320, 420, h) && c.modoT < 1.2) poner(c, 'ataque', 0);
       // Margarita's feint: a short extension that turns into a hard reversal.
       else if (c.modo === 'extension' && c.jefa && c.modoT < 0.05) poner(c, 'reversa', 1);
     } else if (muyCerca && c.modo !== 'extension') {
-      poner(c, c.jefa && Math.random() < 0.4 ? 'reversa' : 'extension', lerp(1.8, 1.2, h));
+      // Rookies open the range. The good ones fight it out: the plane behind them → scissors
+      // (it brakes by itself and makes it fly past); in front or abeam → a short reversal on to
+      // it, with a snap shot if the nose gets there. Margarita still sells her feint now and then.
+      if ((c.jefa && Math.random() < 0.3) || !(c.jefa || h > 0.6)) poner(c, 'extension', lerp(1.8, 1.2, h));
+      else if (cola < 1.35) {
+        if (c.modo !== 'tijera') poner(c, 'tijera', 4);
+      } else poner(c, 'reversa', 0.8 + 0.3 * Math.random());
     } else if (sobrepaso) {
       if (c.jefa) poner(c, Math.random() < 0.45 ? 'extension' : 'reversa', Math.random() < 0.45 ? 0.8 : 1.1);
       else if (h > 0.6 && V > vCorner * 0.9 && Math.random() < h - 0.3) poner(c, 'reversa', 1.1);
       else poner(c, 'extension', lerp(2.6, 1.6, h));
     } else if ((c.jefa || h > 0.5) && c.modo === 'ataque' && cierre > 80 && d < 250 && ata > 0.45 && ata < 1.5 && alto > 120 && a.y < techo - 200) {
       poner(c, 'yoyo', c.jefa ? 0.6 : 0.75);
-    } else if (lider && liderEnganchado && pAta > 0.6 && d > 160 && c.modo !== 'ataque') {
-      // Bracket until in position (or the plane commits on the leader: then pounce).
+    } else if (lider && liderEnganchado && pAta > 0.6 && (enBracket || c.modo === 'formacion' ? d > 160 : d > 220 && c.bracketCd <= 0 && h > 0.3)) {
+      // Bracket until in position (or the plane commits on the leader: then pounce). Already in one
+      // (or coming from formation) it carries on; from the chase it starts one only with room to
+      // swing round and after the pause since the last one, so it doesn't see-saw. Rookies just chase.
       const enLider = Math.abs(angDif(Math.atan2(lider.a.y - jugador.y, lider.a.x - jugador.x) - pNose)) < 0.6;
-      poner(c, enLider ? 'ataque' : 'bracket', enLider ? 0 : c.modo === 'bracket' ? c.modoT : 3);
+      poner(c, enLider ? 'ataque' : 'bracket', enLider ? 0 : enBracket ? c.modoT : 3);
       if (c.modo === 'bracket' && c.modoT <= 0) poner(c, 'ataque', 0);
     } else if (lider && !liderEnganchado && d > 480) poner(c, 'formacion', 1);
     else poner(c, 'ataque', 0);
@@ -447,11 +519,25 @@ export function paso(
       } else {
         // Pure pursuit with an intercept bias; approach from above (boom and zoom).
         const tl = clamp(d / Math.max(80, V + cierre), 0, 1.4) * 0.5;
+        let tx = jugador.x + jugador.vx * tl;
         let ty = jugador.y + jugador.vy * tl;
         if (d > 280 && !c.jefa) ty += clamp((d - 250) * 0.45, 0, 150);
-        ty = Math.min(ty, techo - 80);
-        th = Math.atan2(ty - a.y, jugador.x + jugador.vx * tl - a.x);
+        // Out of its front quarter: the better pilots aim behind the plane and curve
+        // in on its tail (where guns and missiles work) instead of a head-on pass.
+        if (h > 0.4 && d > 260 && aa > 1.2) {
+          const atras = clamp((d - 240) * 0.5, 0, 150) * (h - 0.2);
+          tx -= Math.cos(pHdg) * atras;
+          ty -= Math.sin(pHdg) * atras;
+        }
+        ty = clamp(ty, fin(suelo(tx)) + 90, techo - 80);
+        th = Math.atan2(ty - a.y, tx - a.x);
         c.pers = 'pure';
+      }
+      // Energy: under corner speed, no hanging on the engine after a plane high above;
+      // climb only as steep as the speed pays for (not while lining up the guns).
+      if (h > 0.3 && !c.jefa && c.pers !== 'lead' && V < vCorner && d > 200) {
+        const tope = clamp((V - vStall * 1.3) / Math.max(1, vCorner - vStall * 1.3), 0.12, 1) * 1.2;
+        if (Math.atan2(Math.sin(th), Math.abs(Math.cos(th))) > tope) th = Math.atan2(Math.sin(tope), (Math.cos(th) >= 0 ? 1 : -1) * Math.cos(tope));
       }
       // Throttle for a closure rate that fits the range: fast from afar, a
       // slow overtake in gun range (the better pilots manage it tighter).
@@ -469,10 +555,17 @@ export function paso(
   }
 
   // Never fly into the player: inside the hard limit, steer away across the line of sight.
-  if (vivo && (d < DIST_DURA || dFut < DIST_DURA)) {
-    const lado = angDif(Math.atan2(dy, dx) - hdg) > 0 ? -1 : 1;
-    th = Math.atan2(dy, dx) + lado * 1.9;
-    gas = Math.max(gas, 0.6);
+  // Not while dodging a missile (the missile rules there), and a pilot defending itself
+  // only swerves when it's really on top of the plane and keeps its brakes: the guns
+  // defence (throttle cut so the plane flies past) and the scissors need them.
+  if (vivo && c.modo !== 'evasion') {
+    const defiende = c.modo === 'defensa' || c.modo === 'tijera';
+    const limite = defiende ? distDura * 0.7 : distDura;
+    if (d < limite || dFut < limite) {
+      const lado = angDif(los - hdg) > 0 ? -1 : 1;
+      th = los + lado * 1.9;
+      if (!defiende || gas >= 0) gas = Math.max(gas, 0.6);
+    }
   }
 
   // ── Turn the commanded direction at a limited rate (no snaps) ──
@@ -496,12 +589,24 @@ export function paso(
   let mx = Math.cos(c.dir), my = Math.sin(c.dir);
   // Deconfliction: keep clear of the other fighters.
   for (const o of lista) {
-    if (o === c) continue;
+    if (o === c || o.hp <= 0) continue;
     const ox = a.x - o.a.x, oy = a.y - o.a.y;
     const od = hyp(ox, oy);
     if (od > 1 && od < 55) {
       mx += (ox / od) * ((55 - od) / 55) * 0.9;
       my += (oy / od) * ((55 - od) / 55) * 0.9;
+    } else if (od < 190) {
+      // On a collision course (two of a pair coming in from opposite sides meet over
+      // the plane): where they'd be in half a second, each slides off its own way.
+      const fx = ox + (a.vx - o.a.vx) * 0.5, fy = oy + (a.vy - o.a.vy) * 0.5;
+      const fd = hyp(fx, fy);
+      if (fd < 50) {
+        const k = ((50 - fd) / 50) * 0.7;
+        if (fd > 4) {
+          mx += (fx / fd) * k;
+          my += (fy / fd) * k;
+        } else my += (c.id < o.id ? 1 : -1) * k;
+      }
     }
   }
   // Terrain look-ahead along the flight path and over the hills in front.
@@ -563,13 +668,16 @@ export function paso(
     if (c.aviso <= 0) {
       c.aviso = 0;
       if (c.gunCd < 1 && sol && err < tol * 1.6 && lineaLibre(a.x, a.y, jugador.x, jugador.y, suelo)) {
-        c.rafaga = c.jefa ? 7 : Math.round(lerp(4, 6, h));
+        // A snap shot from close in is a short one.
+        c.rafaga = d < distMin ? 3 : c.jefa ? 7 : Math.round(lerp(4, 6, h));
         c.rafT = 0;
         c.gunCd = (c.jefa ? 0.7 : c.agresivo ? 0.9 : lerp(2.2, 1.2, h)) + Math.random() * (c.jefa ? 0.5 : 0.7);
       } else c.gunCd = 0.25;
     }
   } else if (c.gunCd <= 0 && sol && err < tol * 2 && sol.t < 0.95 && lineaLibre(a.x, a.y, jugador.x, jugador.y, suelo)) {
-    c.aviso = c.jefa ? 0.16 : lerp(0.32, 0.2, h);
+    // The tell is never skipped: from close in it's shorter (the plane is right there), but still a blink.
+    const tell = c.jefa ? 0.16 : lerp(0.32, 0.2, h);
+    c.aviso = d < distMin ? Math.max(0.14, tell * 0.6) : tell;
   }
 
   // ── Missiles: rear hemisphere only, after a red lock blink ──
@@ -578,12 +686,15 @@ export function paso(
     c.avisoMisil -= dt;
     if (c.avisoMisil <= 0) {
       c.avisoMisil = 0;
-      if (c.misilCd < 1 && aa < 1.15 && d > 150 && d < 820) {
+      if (c.misilCd < 1 && aa < 1.15 && d > 150 && d < 820 && (puedeMisil || c.jefa)) {
         out.misil = true;
         // More missiles each wave: from one every ~9 s at wave 3 down to one every ~3.5 s.
         c.misilCd = c.jefa ? 4.5 + Math.random() * 2 : clamp(10.5 - fin(oleada, 3) * 0.5, 3.5, 10.5) - h * 1.2 + Math.random() * 2.5;
       } else c.misilCd = 1.2;
     }
+  } else if (c.misilCd <= 0 && !puedeMisil && !c.jefa) {
+    // No room in the budget of missiles after the plane: no blink, no radio call, look again in a moment.
+    c.misilCd = 1.2;
   } else if (c.misilCd <= 0 && aa < (c.jefa ? 0.95 : 0.7) && ata < 0.4 && d > 200 && d < 780 && lineaLibre(a.x, a.y, jugador.x, jugador.y, suelo)) {
     // Margarita waits for a shot the plane can't easily dodge: slow, low, or
     // looking the other way (or right after it broke from her guns).

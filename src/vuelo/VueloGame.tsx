@@ -25,9 +25,9 @@ const AUTOR = 'Daniel Aguilera Campusano';
 /** The four upgrades bought with points between waves. */
 const MEJORAS: { k: Mejorable; icono: PxIcon; nombre: string; efecto: string }[] = [
   { k: 'dano', icono: 'explosion', nombre: 'Daño', efecto: '+15 % por nivel' },
-  { k: 'salud', icono: 'corazon', nombre: 'Salud', efecto: '+1 coraza por oleada' },
-  { k: 'defensa', icono: 'escudo', nombre: 'Defensa', efecto: '+10 % de desviar' },
-  { k: 'municion', icono: 'misil', nombre: 'Munición', efecto: '+1 puesto de cada arma' },
+  { k: 'salud', icono: 'corazon', nombre: 'Salud', efecto: '+1 coraza (vuelve 1 por oleada)' },
+  { k: 'defensa', icono: 'escudo', nombre: 'Defensa', efecto: '+6 % de desviar' },
+  { k: 'municion', icono: 'misil', nombre: 'Munición', efecto: 'Reserva 8 % más rápida' },
 ];
 /** Every role in the credits, all of them by the author. */
 const ROLES = [
@@ -161,12 +161,23 @@ const Px = memo(function Px({ i, s = 2, tinta, className, style }: { i: PxIcon; 
 });
 
 /** One socket per slot: loaded ones lit, spent ones a dark silhouette. */
-const Sockets = memo(function Sockets({ i, n, max, s }: { i: PxIcon; n: number; max: number; s?: number }) {
+/**
+ * A weapon's rack: one socket per slot, lit while it holds a round. Run dry, the
+ * sockets turn red and a thin bar under them fills as the emergency reserve
+ * (one round, slowly) comes: `reserva` 0…1.
+ */
+const Sockets = memo(function Sockets({ i, n, max, s, reserva = 0 }: { i: PxIcon; n: number; max: number; s?: number; reserva?: number }) {
+  const seco = n < 1;
   return (
-    <span aria-hidden className="inline-flex items-center gap-px">
+    <span aria-hidden className="relative inline-flex items-center gap-px">
       {Array.from({ length: max }, (_, k) => (
-        <Px key={k} i={i} s={s} tinta={k < n ? undefined : '#55467f'} />
+        <Px key={k} i={i} s={s} tinta={k < n ? undefined : seco ? '#a8465a' : '#55467f'} />
       ))}
+      {seco && (
+        <span className="absolute inset-x-0 -bottom-[3px] h-[2px] bg-[#3a2a6a]">
+          <span className="block h-full bg-[#ffd84a]" style={{ width: `${Math.round(reserva * 100)}%` }} />
+        </span>
+      )}
     </span>
   );
 });
@@ -216,6 +227,15 @@ const CIELO_ICONO: Record<string, PxIcon> = { auto: 'auto', dia: 'sol', tarde: '
 
 /** The engine's texts may carry emoji; the HUD draws its own icons, so they're taken out (with any «( / )» they leave). */
 const EMOJI = /(?:\p{Extended_Pictographic}|\p{Regional_Indicator})[\uFE0F\u200D\p{Extended_Pictographic}]*/gu;
+/**
+ * A game picked up again after losing can be lost twice at most (motor.ts,
+ * CONTINUACIONES_MAX): « · último intento» once it has no more left.
+ */
+function intentos(g: SavedGame) {
+  const usadas = g.continuaciones ?? 0;
+  return usadas >= 2 ? ' · último intento' : usadas === 1 ? ' · queda 1 intento más' : '';
+}
+
 function limpio(t: string) {
   return t
     .replace(EMOJI, '')
@@ -343,6 +363,8 @@ function Hangar({ piloto, avion, bomba, libres, bombas, onAvion, onBomba, onClos
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
   const sel = HG.especDe(avion);
+  // What this pilot takes off with in it: the plane's own small load, their favourite weapon never below two.
+  const carga = HG.cargaInicial(sel, piloto);
   // The list is long: filter it by engine, or show only what's unlocked (remembered per browser).
   const [filtro, setFiltroEstado] = useState<FiltroHangar>(() => {
     try {
@@ -431,10 +453,10 @@ function Hangar({ piloto, avion, bomba, libres, bombas, onAvion, onBomba, onClos
             </dl>
           </div>
           <ul className="text-xs font-bold leading-snug">
-            <li>🚀 {sel.kit.misil.nombre} ×{sel.rack} <span className="font-semibold text-[#a08060]">· {sel.kit.misil.nota}</span></li>
+            <li>🚀 {sel.kit.misil.nombre} ×{carga.misil} <span className="font-semibold text-[#a08060]">· {sel.kit.misil.nota}</span></li>
             <li>🔫 {sel.kit.metralla ? sel.kit.metralla.nombre : 'Sin metralla'}{sel.kit.metralla && <span className="font-semibold text-[#a08060]"> · {sel.kit.metralla.nota}</span>}</li>
-            <li>✨ {sel.kit.bengala.nombre} ×{sel.flareRack}</li>
-            <li>💣 Bodega: {sel.bombRack} {sel.bombs > 1 ? `(suelta ${sel.bombs} a la vez)` : ''}{sel.sigilo > 0 ? ' · 👻 furtivo' : ''}</li>
+            <li>✨ {sel.kit.bengala.nombre} ×{carga.bengala}</li>
+            <li>💣 Bodega: {carga.bomba} {sel.bombs > 1 ? `(suelta ${sel.bombs} a la vez)` : ''}{sel.sigilo > 0 ? ' · 👻 furtivo' : ''}</li>
           </ul>
         </div>
         <p className="mt-2 text-sm font-black">💣 Bombas</p>
@@ -1624,14 +1646,14 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
                 {/* The weapons rack: one socket per hardpoint, then nitro and the gun's heat. */}
                 <span
                   className={chip}
-                  title="Armamento: atrapa los globos de los enemigos para ganar más puestos"
-                  aria-label={`Misiles ${hud.ammo} de ${hud.rack}, bombas ${hud.bombs} de ${hud.bombMax}, bengalas ${hud.flares} de ${hud.flareMax}`}
+                  title="Armamento: la munición no se recarga sola. Sale de los globos y las cajas que sueltan los enemigos y del reabastecimiento al terminar la oleada. Un arma vacía recupera 1 de reserva, lento (la barra amarilla)."
+                  aria-label={`Misiles ${hud.ammo} de ${hud.rack}, bombas ${hud.bombs} de ${hud.bombMax}, bengalas ${hud.flares} de ${hud.flareMax}. La munición sale de los globos de los enemigos y del reabastecimiento al terminar la oleada`}
                 >
-                  <Sockets i="misil" n={hud.ammo} max={hud.rack} s={ic} />
+                  <Sockets i="misil" n={hud.ammo} max={hud.rack} s={ic} reserva={hud.reserva.misil} />
                   <span className="hud-sep" />
-                  <Sockets i="bomba" n={hud.bombs} max={hud.bombMax} s={ic} />
+                  <Sockets i="bomba" n={hud.bombs} max={hud.bombMax} s={ic} reserva={hud.reserva.bomba} />
                   <span className="hud-sep" />
-                  <Sockets i="bengala" n={hud.flares} max={hud.flareMax} s={ic} />
+                  <Sockets i="bengala" n={hud.flares} max={hud.flareMax} s={ic} reserva={hud.reserva.bengala} />
                   <span className="hud-sep" />
                   <span
                     className="inline-flex items-center gap-1"
@@ -1811,6 +1833,12 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
                 <span>
                   Misión: {limpio(hud.resumen.mision)} {hud.resumen.cumplida ? '✓' : ''}
                 </span>
+              </p>
+            )}
+            {!!hud.resumen.abasto && (
+              <p className="mt-2 flex items-center justify-center gap-1.5 text-xs font-black text-[#3a6a9a]">
+                <Px i="misil" s={2} />
+                <span>{hud.resumen.abasto >= 3 ? 'Reabastecimiento completo' : `Reabastecimiento: +${hud.resumen.abasto} de cada arma`} · el resto, en los globos de los ratones</span>
               </p>
             )}
             {hud.resumen.destino ? (
@@ -2061,7 +2089,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
           <nav aria-label="Menú principal" className="flex w-full max-w-xs flex-col gap-2.5 [@media(max-height:500px)]:grid [@media(max-height:500px)]:max-w-lg [@media(max-height:500px)]:grid-cols-2 [@media(max-height:500px)]:gap-2">
             {saved && (
               <button type="button" autoFocus onClick={() => play(true)} className={`${GO} w-full [@media(max-height:500px)]:col-span-2`}>
-                ▶ Continuar · oleada {saved.wave}
+                ▶ Continuar · oleada {saved.wave}{intentos(saved)}
               </button>
             )}
             <button type="button" autoFocus={!saved} onClick={() => { menu.aceptar(); setPhase('menu'); }} className={saved ? `${BTN} h-12 w-full text-base` : `${GO} w-full`}>
@@ -2281,6 +2309,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
           {/* The chosen pilot's story and numbers. */}
           <div className="w-full max-w-4xl rounded-2xl bg-[#fff8e7]/95 p-3 text-center ring-4 ring-[#ead6b3] [@media(max-height:500px)]:p-1.5">
             <p className="text-sm font-bold text-[#6b4f3a] [@media(max-height:500px)]:hidden">{spec.blurb}</p>
+            <p className="mt-0.5 text-xs font-black text-[#8a5a2a] [@media(max-height:500px)]:hidden">{HG.ESPECIALIDAD[quien].texto}. La munición es poca: sale de los globos de los ratones.</p>
             <dl className="mt-1 grid grid-cols-4 gap-1 text-xs font-bold sm:text-sm">
               <div><dt className="text-[10px] text-[#a08060]">Velocidad</dt><dd><Stars n={spec.stats.velocidad} /></dd></div>
               <div><dt className="text-[10px] text-[#a08060]">Blindaje</dt><dd><Stars n={spec.stats.blindaje} /></dd></div>
@@ -2291,7 +2320,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
           <div className="flex flex-wrap items-center justify-center gap-2">
             {saved && (
               <button type="button" disabled={!!confirmado} onClick={() => play(true)} className={`${BTN} h-12`}>
-                ▶ Continuar · {ESCUADRON.find((p) => p.id === saved.pilot)?.pilot}, oleada {saved.wave}
+                ▶ Continuar · {ESCUADRON.find((p) => p.id === saved.pilot)?.pilot}, oleada {saved.wave}{intentos(saved)}
               </button>
             )}
             <button type="button" disabled={!!confirmado} onClick={() => { menu.aceptar(); setHangar(true); }} className={`${BTN} h-12`}>
@@ -2346,7 +2375,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
             <div className="mt-5 flex flex-wrap justify-center gap-2">
               {saved && (
                 <button type="button" autoFocus disabled={!overListo} onClick={() => play(true)} className={GO}>
-                  Seguir desde la oleada {saved.wave}
+                  Seguir desde la oleada {saved.wave}{intentos(saved)}
                 </button>
               )}
               <button type="button" autoFocus={!saved} disabled={!overListo} onClick={() => play()} className={saved ? `${BTN} h-12` : GO}>Otra vez</button>
