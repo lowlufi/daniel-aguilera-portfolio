@@ -829,6 +829,11 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     espera: 30000,
     /** p90 of the frame work (ms): the frame has room to paint the coming sky ahead when it's low. */
     trabajoP90: 99,
+    /**
+     * Phones that miss 60 fps even at the lightest step draw every other frame: a
+     * steady 30 reads smoother than an uneven 35–50, and halves the work.
+     */
+    medio: false,
   };
   try {
     const q = Number(localStorage.getItem('vuelo-calidad'));
@@ -7705,18 +7710,61 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       aplicarCalidad(c.nivel - 1);
       c.cambioT = c.subidaT = now;
       c.n = c.i = 0;
+    } else if (!c.medio && view.touch && c.nivel >= tope && p90 > 24 && now - c.cambioT > 3000) {
+      // Already at the lightest step and still late: 30 fps.
+      c.medio = true;
+      c.cambioT = now;
+      c.n = c.i = 0;
+    } else if (c.medio && c.trabajoP90 < 7 && now - c.cambioT > 10000) {
+      // A frame's work now fits well inside 1/60 s: back to 60.
+      c.medio = false;
+      c.cambioT = now;
+      c.n = c.i = 0;
     }
+  }
+  /*
+   * Frame rate cap. rAF follows the screen: 120 Hz (and the Android app asks for the
+   * panel's top rate) would draw twice as often as 60 for the same game, and a phone
+   * that can't keep up would lose canvas resolution chasing it. On touch screens the
+   * game draws at most at 60 fps (every 2nd refresh at 120 Hz, the physics runs in its
+   * own fixed steps either way), at 30 in `calidad.medio`. The refresh interval is
+   * estimated from the raw callbacks (a low quantile: our own slow frames don't count).
+   */
+  const RAW = new Float32Array(32);
+  let rawI = 0, rawN = 0, rawPrev = 0, refresco = 1000 / 60, cuentaCuadro = 0;
+  function saltarCuadro(now: number): boolean {
+    if (rawPrev) {
+      const d = now - rawPrev;
+      if (d > 2 && d < 60) {
+        RAW[rawI] = d;
+        rawI = (rawI + 1) & 31;
+        if (rawN < 32) rawN++;
+        if (rawI === 0) refresco = cuantil(RAW, rawN, 0.25);
+      }
+    }
+    rawPrev = now;
+    const objetivo = calidad.medio ? 1000 / 30 : view.touch ? 1000 / 60 : 0;
+    const cada = objetivo ? Math.max(1, Math.round(objetivo / Math.max(4, refresco))) : 1;
+    if (cada === 1) {
+      cuentaCuadro = 0;
+      return false;
+    }
+    return ++cuentaCuadro % cada !== 0;
   }
   /** The frame before's own work (ms): the governor and the sky painted ahead look at it. */
   let trabajo = 0;
+  /** Last frames' intervals and work (ms), always on: for the ?rendimiento overlay. */
+  const MED = { iv: new Float32Array(90), tr: new Float32Array(90), i: 0, n: 0 };
   let precalT = 0;
   /** Saving (JSON + localStorage, a few ms on a phone) waits for a quiet moment. */
   const enReposo = (fn: () => void) => {
     if (typeof requestIdleCallback === 'function') requestIdleCallback(() => fn(), { timeout: 2000 });
     else fn();
   };
+  let antesCuadro = performance.now();
   const frame = (now: number) => {
     raf = requestAnimationFrame(frame);
+    if (saltarCuadro(now)) return;
     const t0 = performance.now();
     gobernar(now, now - last, trabajo);
     // Frame pacing: a late frame moves the world at most 50 ms (no jump after a
@@ -7768,10 +7816,15 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       }
     }
     trabajo = performance.now() - t0;
+    MED.iv[MED.i] = now - antesCuadro;
+    MED.tr[MED.i] = trabajo;
+    MED.i = (MED.i + 1) % 90;
+    if (MED.n < 90) MED.n++;
+    antesCuadro = now;
   };
   raf = requestAnimationFrame(frame);
 
-  if (import.meta.env.DEV || import.meta.env.VITE_PRUEBAS === "1") (window as unknown as { __vuelo: unknown }).__vuelo = { s, input, view, fit, zoom, calidad, start, nextWave, presion, poder, step, draw, LT, JF, HG, cambiarMapa, prepararTormenta, cambiarAvion, impactoBomba, hurtFighter, MS, GR, G, AE, CZ, FA, AB, ground, abatirAereo, hurtCar, spawnAir, A, AD, drawPlaneGiro, mar, AG, blast };
+  if (import.meta.env.DEV || import.meta.env.VITE_PRUEBAS === "1") (window as unknown as { __vuelo: unknown }).__vuelo = { s, input, view, fit, zoom, calidad, MED, start, nextWave, presion, poder, step, draw, LT, JF, HG, cambiarMapa, prepararTormenta, cambiarAvion, impactoBomba, hurtFighter, MS, GR, G, AE, CZ, FA, AB, ground, abatirAereo, hurtCar, spawnAir, A, AD, drawPlaneGiro, mar, AG, blast };
 
   return {
     start,
@@ -7880,6 +7933,24 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       touch.y = vy / d;
       syncInput();
     },
+    /** Live numbers for the ?rendimiento overlay (cheap: read twice a second). */
+    rendimiento() {
+      const n = MED.n || 1;
+      const orden = (a: Float32Array) => Array.from(a.subarray(0, n)).sort((x, y) => x - y);
+      const iv = orden(MED.iv), tr = orden(MED.tr);
+      const media = iv.reduce((x, y) => x + y, 0) / n;
+      return {
+        fps: Math.round(1000 / Math.max(1, media)),
+        p90: Math.round(iv[Math.floor(n * 0.9)] ?? 0),
+        peor: Math.round(iv[n - 1] ?? 0),
+        trabajo: Math.round((tr[Math.floor(n * 0.9)] ?? 0) * 10) / 10,
+        calidad: `${calidad.nivel}/${NIVELES.length - 1}${calidad.medio ? ' · 30 fps' : ''}`,
+        pantalla: `${Math.round(1000 / refresco)} Hz`,
+        lienzo: `${canvas.width}×${canvas.height}`,
+        vista: `${view.vw}×${view.vh} @${view.s.toFixed(2)}`,
+        dpr: Math.round((window.devicePixelRatio || 1) * 100) / 100,
+      };
+    },
     /** Auto zoom by speed on/off. */
     setZoomAuto(on: boolean) {
       view.autoOn = on;
@@ -7916,9 +7987,10 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       }
     },
     setTouch(t: boolean) {
-      // On a phone the camera starts closer (×2), so the plane and the mice read well.
+      // On a phone the camera starts closer than on a computer (about 1.6 CSS px per art
+      // pixel: one step farther than the old 2, a little more sky around the plane).
       if (t && !view.touch) {
-        view.want = Math.max(view.want, 2);
+        view.want = Math.max(view.want, 1.6);
         fit();
       }
       view.touch = t;

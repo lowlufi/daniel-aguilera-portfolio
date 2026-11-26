@@ -595,6 +595,25 @@ const CONTROLES: { id: Control; nombre: string; texto: string }[] = [
   { id: 'tocar', nombre: 'Tocar', texto: 'El avión va hacia tu dedo' },
 ];
 
+/** Opened with ?rendimiento: live frame numbers, to see on a phone what is slow. Own state, so it never re-renders the game. */
+const VER_RENDIMIENTO = typeof location !== 'undefined' && new URLSearchParams(location.search).has('rendimiento');
+function MedidorRendimiento({ game }: { game: React.RefObject<Vuelo | null> }) {
+  const [r, setR] = useState<ReturnType<Vuelo['rendimiento']> | null>(null);
+  useEffect(() => {
+    const id = setInterval(() => game.current && setR(game.current.rendimiento()), 500);
+    return () => clearInterval(id);
+  }, [game]);
+  if (!r) return null;
+  const color = r.fps >= 55 ? '#7CFC9A' : r.fps >= 40 ? '#FFD166' : '#FF6B6B';
+  return (
+    <div className="pointer-events-none fixed left-1 bottom-1 z-[60] rounded bg-black/75 px-2 py-1 font-mono text-[10px] leading-tight text-white">
+      <div style={{ color }}>{r.fps} fps · p90 {r.p90} ms · peor {r.peor} ms</div>
+      <div>trabajo p90 {r.trabajo} ms · calidad {r.calidad} · pantalla {r.pantalla}</div>
+      <div>lienzo {r.lienzo} · vista {r.vista} · dpr {r.dpr}</div>
+    </div>
+  );
+}
+
 function Stars({ n }: { n: number }) {
   return (
     <span role="img" aria-label={`${n} de 5`} className="tracking-tight text-[#f0a45d]">
@@ -1530,6 +1549,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
       <div ref={boxRef} className="absolute inset-0">
         <canvas ref={canvasRef} className="block" aria-label="Escuadrón Dui: juego de aviones" />
       </div>
+      {VER_RENDIMIENTO && <MedidorRendimiento game={game} />}
 
       {/* Top bar: the instrument panel on the left, the cockpit switches on the right. */}
       <div

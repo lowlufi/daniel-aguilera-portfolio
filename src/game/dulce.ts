@@ -488,7 +488,16 @@ const spriteCache = new Map<string, HTMLCanvasElement>();
 export function outlined(key: string, ink: string, w: number, h: number, ox: number, oy: number, draw: (g: Ctx) => void) {
   let c = spriteCache.get(key);
   if (c) return c;
-  if (spriteCache.size > 400) spriteCache.clear();
+  // Full: drop the oldest few, not everything (clearing made every sprite on screen
+  // re-paint in the same frame, a visible stutter, and new canvases also lose the
+  // fighters' CPU copies keyed on them).
+  if (spriteCache.size > 600) {
+    let n = 50;
+    for (const k of spriteCache.keys()) {
+      spriteCache.delete(k);
+      if (--n <= 0) break;
+    }
+  }
   const body = document.createElement('canvas');
   body.width = w;
   body.height = h;

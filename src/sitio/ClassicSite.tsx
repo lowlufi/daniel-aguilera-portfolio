@@ -9,7 +9,7 @@ import {
   useReducedMotion,
 } from 'motion/react';
 import Lenis from 'lenis';
-import { PROJECTS, SKILLS, SOCIAL, type Project } from '../data';
+import { PROJECTS, REELS, SKILLS, SOCIAL, type Project, type Reel } from '../data';
 import { isModestDevice, isSlowConnection } from './equipo';
 import { trapTab } from './foco';
 import {
@@ -43,23 +43,28 @@ import {
   Shield,
   X,
   Gamepad2,
+  Play,
   type LucideIcon,
 } from 'lucide-react';
 
 type Theme = 'night' | 'sunset' | 'aurora';
 
-// Originals (1924×1076, ~14 MB each) for large screens. Phones, tablets and
-// modest devices get a 720p re-encode of the same clip (~0.3–0.8 MB each).
+// The three scenes re-rendered with HyperFrames (project «video marketing/fondos-cozy»):
+// the original clip plus a soft bloom around its lights and particles of its own
+// (fireflies, golden dust and sun rays, pixel stars and aurora). 1080p (~3–5 MB) for large
+// screens; phones, tablets and modest devices get 720p (~0.5–0.9 MB).
 const VIDEOS: Record<Theme, string> = {
-  night: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260314_131748_f2ca2a28-fed7-44c8-b9a9-bd9acdd5ec31.mp4',
-  sunset: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260405_171521_25968ba2-b594-4b32-aab7-f6b69398a6fa.mp4',
-  aurora: 'https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260330_145725_08886141-ed95-4a8e-8d6d-b75eaadce638.mp4',
+  night: '/videos/fondo-noche-cozy.mp4',
+  sunset: '/videos/fondo-atardecer-cozy.mp4',
+  aurora: '/videos/fondo-aurora-cozy.mp4',
 };
 const VIDEOS_LIGHT: Record<Theme, string> = {
-  night: '/videos/fondo-night-720.mp4',
-  sunset: '/videos/fondo-sunset-720.mp4',
-  aurora: '/videos/fondo-aurora-720.mp4',
+  night: '/videos/fondo-noche-cozy-720.mp4',
+  sunset: '/videos/fondo-atardecer-cozy-720.mp4',
+  aurora: '/videos/fondo-aurora-cozy-720.mp4',
 };
+// Ember loop (HyperFrames, 8 s seamless) over the contact sections.
+const EMBERS = '/videos/brasas.mp4';
 
 const THEME_ORDER: Theme[] = ['night', 'sunset', 'aurora'];
 const THEME_LABELS: Record<Theme, string> = {
@@ -108,11 +113,62 @@ type ProjectCardProps = {
   reduceMotion: boolean;
   canHover: boolean;
   compact?: boolean;
+  /** Moving background allowed (see PageProps.ambient). */
+  ambient?: boolean;
   key?: number | string;
 };
 
-function ProjectCard({ project, index, reduceMotion, canHover, compact = false }: ProjectCardProps) {
+/**
+ * Looping HyperFrames render of the project behind its card, like an animated GIF.
+ * Nothing is downloaded until the card is first activated (hover or keyboard focus; on touch
+ * screens, when the card sits in the middle of the viewport). It pauses when deactivated.
+ */
+function CardPreview({ name, active }: { name: string; active: boolean }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    if (active) setLoaded(true);
+    const v = videoRef.current;
+    if (!v) return;
+    if (active) v.play().catch(() => {});
+    else v.pause();
+  }, [active, loaded]);
+
+  return (
+    <div aria-hidden className={`vista-proyecto ${active ? 'is-on' : ''}`}>
+      {loaded && (
+        <video
+          ref={videoRef}
+          src={`/videos/proyecto-${name}.mp4`}
+          poster={`/videos/proyecto-${name}.webp`}
+          muted
+          loop
+          playsInline
+          preload="auto"
+          width={640}
+          height={480}
+        />
+      )}
+    </div>
+  );
+}
+
+function ProjectCard({ project, index, reduceMotion, canHover, compact = false, ambient = false }: ProjectCardProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const [centered, setCentered] = useState(false);
+  const showPreview = ambient && !reduceMotion && !!project.preview;
+
+  // Touch screens have no hover: play while the card crosses the middle band of the viewport.
+  useEffect(() => {
+    if (!showPreview || canHover) return;
+    const el = wrapperRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([e]) => setCentered(e.isIntersecting), { rootMargin: '-35% 0px -35% 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [showPreview, canHover]);
 
   const hoverGlow = useMotionValue(0);
   const smoothGlow = useSpring(hoverGlow, { stiffness: 180, damping: 26 });
@@ -125,11 +181,13 @@ function ProjectCard({ project, index, reduceMotion, canHover, compact = false }
   const tiltEnabled = canHover && !reduceMotion;
 
   function handleMouseEnter() {
+    setHovered(true);
     if (!tiltEnabled) return;
     hoverGlow.set(1);
   }
 
   function handleMouseLeave() {
+    setHovered(false);
     hoverGlow.set(0);
     rotateX.set(0);
     rotateY.set(0);
@@ -153,8 +211,10 @@ function ProjectCard({ project, index, reduceMotion, canHover, compact = false }
     <motion.div
       ref={wrapperRef}
       layout
-      onMouseEnter={tiltEnabled ? handleMouseEnter : undefined}
-      onMouseLeave={tiltEnabled ? handleMouseLeave : undefined}
+      onMouseEnter={tiltEnabled || showPreview ? handleMouseEnter : undefined}
+      onMouseLeave={tiltEnabled || showPreview ? handleMouseLeave : undefined}
+      onFocus={showPreview ? () => setHovered(true) : undefined}
+      onBlur={showPreview ? () => setHovered(false) : undefined}
       onMouseMove={tiltEnabled ? handleMouseMove : undefined}
       className="relative"
       style={tiltEnabled ? { perspective: 1400 } : undefined}
@@ -164,7 +224,7 @@ function ProjectCard({ project, index, reduceMotion, canHover, compact = false }
         <motion.div
           aria-hidden
           style={{ opacity: smoothGlow }}
-          className="absolute -inset-4 rounded-[2.5rem] blur-2xl pointer-events-none bg-white/10"
+          className="absolute -inset-4 rounded-[2.5rem] blur-2xl pointer-events-none resplandor"
         />
       )}
 
@@ -185,6 +245,7 @@ function ProjectCard({ project, index, reduceMotion, canHover, compact = false }
           style={{ contain: 'paint' }}
           className={`liquid-glass-strong group flex flex-col ${padding} rounded-[1.5rem] ${project.comingSoon ? 'cursor-default' : ''}`}
         >
+          {showPreview && <CardPreview name={project.preview!} active={hovered || centered} />}
           <div className="relative flex items-center justify-between mb-7">
             <div className="liquid-glass p-3 rounded-[0.75rem]">
               <project.icon size={20} className="text-white" strokeWidth={1.5} />
@@ -218,14 +279,175 @@ function ProjectCard({ project, index, reduceMotion, canHover, compact = false }
   );
 }
 
+type ReelCardProps = {
+  reel: Reel;
+  index: number;
+  reduceMotion: boolean;
+  navigate: (to: string) => void;
+  key?: string;
+};
+
+// The video loads nothing until the visitor presses play (preload="none" + poster),
+// so the section costs two small posters on first paint.
+function ReelCard({ reel, index, reduceMotion, navigate }: ReelCardProps) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [started, setStarted] = useState(false);
+
+  function start() {
+    setStarted(true);
+    videoRef.current?.play().catch(() => {});
+  }
+
+  // Only one reel plays at a time (the page's background videos are left alone).
+  function pauseOthers() {
+    document.querySelectorAll<HTMLVideoElement>('video[data-reel]').forEach((v) => {
+      if (v !== videoRef.current) v.pause();
+    });
+  }
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: reduceMotion ? 0 : 24 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, margin: '-60px' }}
+      transition={reduceMotion ? { duration: 0.3 } : { duration: 0.7, ease: [0.22, 1, 0.36, 1], delay: index * 0.08 }}
+      className="relative isolate"
+    >
+      <div aria-hidden className="luz-ambiente">
+        <img src={reel.poster} alt="" loading="lazy" decoding="async" />
+      </div>
+      <article className="liquid-glass-strong flex flex-col h-full rounded-[1.5rem] overflow-hidden">
+        <div className="relative bg-black/40">
+          <video
+            ref={videoRef}
+            data-reel
+            src={reel.src}
+            poster={reel.poster}
+            width={1280}
+            height={720}
+            preload="none"
+            playsInline
+            controls={started}
+            onPlay={pauseOthers}
+            aria-label={`Video: ${reel.title}`}
+            className="block w-full h-auto aspect-video object-cover"
+          />
+          {!started && (
+            <button
+              type="button"
+              onClick={start}
+              aria-label={`Reproducir ${reel.title} (${reel.duration})`}
+              className="group absolute inset-0 flex items-center justify-center bg-black/10 hover:bg-black/0 transition-colors"
+            >
+              <span className="inline-flex items-center gap-2.5 pl-4 pr-5 py-3 rounded-full text-sm tracking-wide text-white bg-black/60 backdrop-blur-md ring-1 ring-white/25 shadow-lg shadow-black/30 transition-transform group-hover:scale-105">
+                <Play size={16} strokeWidth={1.75} className="fill-white" />
+                {reel.duration}
+              </span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-col flex-1 p-6 md:p-8">
+          <h3 className="text-xl md:text-[1.4rem] mb-3 font-display tracking-tight">{reel.title}</h3>
+          <p className="text-[0.85rem] md:text-[0.9rem] leading-relaxed font-light text-white/80 mb-6 flex-1">{reel.description}</p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {reel.tags.map((tag) => (
+              <span key={tag} className="liquid-glass rounded-full px-3 py-1 text-[10.5px] tracking-wide text-white/85 whitespace-nowrap">
+                {tag}
+              </span>
+            ))}
+            <a
+              href={reel.link.href}
+              {...(reel.link.internal
+                ? { onClick: (e: ReactMouseEvent<HTMLAnchorElement>) => { e.preventDefault(); navigate(reel.link.href); } }
+                : { target: '_blank', rel: 'noopener noreferrer' })}
+              className="group ml-auto inline-flex items-center gap-1.5 py-2 -my-2 text-xs tracking-wide text-white/70 hover:text-white transition-colors"
+            >
+              {reel.link.label}
+              <ArrowUpRight size={14} strokeWidth={1.5} className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+            </a>
+          </div>
+        </div>
+      </article>
+    </motion.div>
+  );
+}
+
 type PageProps = {
   navigate: (to: string) => void;
   reduceMotion: boolean;
   canHover: boolean;
   openComposer: () => void;
+  /** Ambient video extras (embers) are allowed: no reduced motion, no slow network, no modest device. */
+  ambient: boolean;
 };
 
-function HomePage({ navigate, reduceMotion, canHover, openComposer }: PageProps) {
+/** Soft light pool behind a section (see .halo in index.css). Purely decorative. */
+function Halo({ className, cold = false }: { className: string; cold?: boolean }) {
+  return <div aria-hidden className={`halo ${cold ? 'halo-frio' : ''} ${className}`} />;
+}
+
+/**
+ * Campfire under a contact section: a warm glow, plus rising embers when ambient video is
+ * allowed. The loop only plays while the section is on screen.
+ */
+function Campfire({ ambient }: { ambient: boolean }) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const inViewRef = useRef(false);
+  const [near, setNear] = useState(false);
+
+  useEffect(() => {
+    if (!ambient) return;
+    const box = boxRef.current;
+    if (!box || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        const v = videoRef.current;
+        inViewRef.current = entry.isIntersecting;
+        if (entry.isIntersecting) {
+          setNear(true);
+          v?.play().catch(() => {});
+        } else {
+          v?.pause();
+        }
+      },
+      { rootMargin: '200px 0px' },
+    );
+    io.observe(box);
+    return () => io.disconnect();
+  }, [ambient]);
+
+  // The first time the section comes near, the src is only set on the next render: start it then.
+  useEffect(() => {
+    if (near && inViewRef.current) videoRef.current?.play().catch(() => {});
+  }, [near]);
+
+  return (
+    <div ref={boxRef} aria-hidden className="absolute inset-0 pointer-events-none overflow-hidden">
+      <div className="fogata" />
+      {ambient && (
+        <div className="brasas">
+          <video
+            ref={videoRef}
+            src={near ? EMBERS : undefined}
+            muted
+            loop
+            playsInline
+            preload={near ? 'auto' : 'none'}
+            disablePictureInPicture
+            disableRemotePlayback
+            onCanPlay={(e) => {
+              if (inViewRef.current) e.currentTarget.play().catch(() => {});
+            }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HomePage({ navigate, reduceMotion, canHover, openComposer, ambient }: PageProps) {
   const { scrollY } = useScroll();
   const heroOpacity = useTransform(scrollY, [0, 600], [1, 0]);
   const heroScale = useTransform(scrollY, [0, 600], [1, 0.95]);
@@ -241,10 +463,11 @@ function HomePage({ navigate, reduceMotion, canHover, openComposer }: PageProps)
           initial={{ opacity: 0, y: 24 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 1, delay: 0.2, ease: [0.22, 1, 0.36, 1] }}
-          className="space-y-6 max-w-4xl"
+          className="relative space-y-6 max-w-4xl"
         >
+          <Halo className="-z-10 left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2 w-[min(980px,160vw)] h-[min(620px,110vw)]" />
           <h1
-            className="font-light tracking-tight font-display"
+            className="font-light tracking-tight font-display brillo-calido"
             style={{ fontSize: 'clamp(2rem, 11vw, 8rem)', lineHeight: 1.02 }}
           >
             Daniel <br />
@@ -268,7 +491,9 @@ function HomePage({ navigate, reduceMotion, canHover, openComposer }: PageProps)
       </motion.section>
 
       {/* Selected Work */}
-      <section className="px-5 sm:px-6 py-20 md:py-32 max-w-7xl mx-auto">
+      <section className="relative px-5 sm:px-6 py-20 md:py-32 max-w-7xl mx-auto">
+        <Halo className="-z-10 -left-24 top-4 w-[720px] h-[520px]" />
+        <Halo cold className="-z-10 -right-40 bottom-0 w-[640px] h-[480px]" />
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -277,14 +502,14 @@ function HomePage({ navigate, reduceMotion, canHover, openComposer }: PageProps)
           className="mb-16 md:mb-20"
         >
           <h2 className="text-3xl md:text-5xl font-display font-light flex flex-col md:flex-row md:items-baseline gap-3 md:gap-4 tracking-tight">
-            <span>Proyectos Destacados</span>{' '}
+            <span className="brillo-calido">Proyectos Destacados</span>{' '}
             <span className="text-[10px] md:text-xs font-sans tracking-[0.24em] uppercase pb-1 md:flex-1 md:border-b text-white/70 border-white/15">Creativo y Técnico</span>
           </h2>
         </motion.div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 md:gap-7">
           {FEATURED.map((project, index) => (
-            <ProjectCard key={project.id} project={project} index={index} reduceMotion={reduceMotion} canHover={canHover} />
+            <ProjectCard key={project.id} project={project} index={index} reduceMotion={reduceMotion} canHover={canHover} ambient={ambient} />
           ))}
         </div>
 
@@ -322,9 +547,35 @@ function HomePage({ navigate, reduceMotion, canHover, openComposer }: PageProps)
         </motion.div>
       </section>
 
+      {/* Video con código (HyperFrames) */}
+      <section id="videos" className="relative px-5 sm:px-6 pb-20 md:pb-32 max-w-7xl mx-auto">
+        <Halo className="-z-10 left-1/2 top-[55%] -translate-x-1/2 -translate-y-1/2 w-[min(1200px,180vw)] h-[700px]" />
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, margin: '-100px' }}
+          transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
+          className="mb-12 md:mb-16"
+        >
+          <h2 className="text-3xl md:text-5xl font-display font-light flex flex-col md:flex-row md:items-baseline gap-3 md:gap-4 tracking-tight">
+            <span className="brillo-calido">Video con código</span>{' '}
+            <span className="text-[10px] md:text-xs font-sans tracking-[0.24em] uppercase pb-1 md:flex-1 md:border-b text-white/70 border-white/15">HyperFrames · HTML → MP4</span>
+          </h2>
+          <p className="mt-6 max-w-2xl text-sm md:text-base text-white/65 font-light leading-relaxed">
+            Videos promocionales escritos como páginas web: HTML, CSS y GSAP que HyperFrames renderiza cuadro a cuadro a MP4. Cada render sale idéntico y el video se versiona como cualquier código.
+          </p>
+        </motion.div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-7">
+          {REELS.map((reel, index) => (
+            <ReelCard key={reel.id} reel={reel} index={index} reduceMotion={reduceMotion} navigate={navigate} />
+          ))}
+        </div>
+      </section>
+
       {/* Footer */}
       <section className="px-6 py-24 border-t border-white/10 text-center relative overflow-hidden">
-        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[400px] blur-[120px] rounded-[100%] pointer-events-none bg-white/5" />
+        <Campfire ambient={ambient} />
 
         <motion.div
           initial={{ opacity: 0, y: 16 }}
@@ -334,7 +585,7 @@ function HomePage({ navigate, reduceMotion, canHover, openComposer }: PageProps)
           className="relative z-10 space-y-8"
         >
           <h2
-            className="font-display font-light tracking-tight"
+            className="font-display font-light tracking-tight brillo-calido"
             style={{ fontSize: 'clamp(2.25rem, 7vw, 4.5rem)', lineHeight: 1.05 }}
           >
             Construyamos algo<br/> <span className="italic text-white/70">extraordinario</span>.
@@ -424,7 +675,7 @@ function TagFilter({ active, onChange }: { active: string | null; onChange: (tag
   );
 }
 
-function ProjectsPage({ navigate, reduceMotion, canHover, openComposer }: PageProps) {
+function ProjectsPage({ navigate, reduceMotion, canHover, openComposer, ambient }: PageProps) {
   const [activeTag, setActiveTag] = useState<string | null>(null);
 
   const filtered = useMemo(
@@ -434,7 +685,8 @@ function ProjectsPage({ navigate, reduceMotion, canHover, openComposer }: PagePr
 
   return (
     <>
-      <section className="px-6 pt-24 md:pt-32 pb-8 max-w-7xl mx-auto">
+      <section className="relative px-6 pt-24 md:pt-32 pb-8 max-w-7xl mx-auto">
+        <Halo className="-z-10 -left-32 top-10 w-[760px] h-[560px]" />
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
@@ -452,7 +704,7 @@ function ProjectsPage({ navigate, reduceMotion, canHover, openComposer }: PagePr
             Volver al inicio
           </a>
 
-          <h1 className="text-4xl md:text-6xl lg:text-7xl font-display font-light tracking-tight">
+          <h1 className="text-4xl md:text-6xl lg:text-7xl font-display font-light tracking-tight brillo-calido">
             Proyectos
           </h1>
           <p className="mt-5 max-w-2xl text-base md:text-lg text-white/65 font-light">
@@ -461,7 +713,9 @@ function ProjectsPage({ navigate, reduceMotion, canHover, openComposer }: PagePr
         </motion.div>
       </section>
 
-      <section className="px-6 pb-32 max-w-7xl mx-auto">
+      <section className="relative px-6 pb-32 max-w-7xl mx-auto">
+        <Halo cold className="-z-10 -right-40 top-1/3 w-[700px] h-[600px]" />
+        <Halo className="-z-10 -left-40 bottom-10 w-[640px] h-[520px]" />
         <h2 className="sr-only">Lista de proyectos</h2>
         <TagFilter active={activeTag} onChange={setActiveTag} />
 
@@ -477,6 +731,7 @@ function ProjectsPage({ navigate, reduceMotion, canHover, openComposer }: PagePr
                 index={index}
                 reduceMotion={reduceMotion}
                 canHover={canHover}
+                ambient={ambient}
                 compact
               />
             ))}
@@ -495,6 +750,7 @@ function ProjectsPage({ navigate, reduceMotion, canHover, openComposer }: PagePr
       </section>
 
       <section className="px-6 py-24 border-t border-white/10 text-center relative overflow-hidden">
+        <Campfire ambient={ambient} />
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -502,7 +758,7 @@ function ProjectsPage({ navigate, reduceMotion, canHover, openComposer }: PagePr
           transition={{ duration: 0.8 }}
           className="relative z-10 space-y-6 max-w-2xl mx-auto"
         >
-          <h2 className="text-3xl md:text-4xl font-display font-light tracking-tight italic text-white/85">
+          <h2 className="text-3xl md:text-4xl font-display font-light tracking-tight italic text-white/85 brillo-calido">
             ¿Tienes un proyecto en mente?
           </h2>
           <motion.button
@@ -520,10 +776,11 @@ function ProjectsPage({ navigate, reduceMotion, canHover, openComposer }: PagePr
   );
 }
 
-function AboutPage({ navigate, reduceMotion, openComposer }: PageProps) {
+function AboutPage({ navigate, reduceMotion, openComposer, ambient }: PageProps) {
   return (
     <>
-      <section className="px-6 pt-24 md:pt-32 pb-12 max-w-5xl mx-auto">
+      <section className="relative px-6 pt-24 md:pt-32 pb-12 max-w-5xl mx-auto">
+        <Halo className="-z-10 -left-40 top-6 w-[780px] h-[560px]" />
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
@@ -541,11 +798,11 @@ function AboutPage({ navigate, reduceMotion, openComposer }: PageProps) {
             Volver al inicio
           </a>
 
-          <h1 className="text-4xl md:text-6xl lg:text-7xl font-display font-light tracking-tight">
+          <h1 className="text-4xl md:text-6xl lg:text-7xl font-display font-light tracking-tight brillo-calido">
             Sobre <span className="italic text-white/85">mí</span>
           </h1>
           <p className="mt-6 max-w-3xl text-base md:text-lg text-white/70 font-light leading-relaxed">
-            Soy Daniel Eduardo, Ingeniero en Informática con mención en gestión de la información por la Universidad de Playa Ancha. Construyo experiencias web, plataformas educativas, e-commerce y sistemas IoT — uniendo el detalle artesanal con el rigor técnico.
+            Soy Daniel Eduardo, Ingeniero en Informática con mención en gestión de la información por la Universidad de Playa Ancha. Construyo experiencias web, plataformas educativas, e-commerce, sistemas IoT y videos hechos con código — uniendo el detalle artesanal con el rigor técnico.
           </p>
           <p className="mt-4 max-w-3xl text-base md:text-lg text-white/65 font-light leading-relaxed">
             Me obsesiona la artesanía digital: que el código sea simple, que la interfaz se sienta natural, y que cada microinteracción tenga una razón.
@@ -553,7 +810,8 @@ function AboutPage({ navigate, reduceMotion, openComposer }: PageProps) {
         </motion.div>
       </section>
 
-      <section className="px-6 pb-16 max-w-5xl mx-auto">
+      <section className="relative px-6 pb-16 max-w-5xl mx-auto">
+        <Halo cold className="-z-10 -right-48 top-0 w-[680px] h-[560px]" />
         <motion.h2
           initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -573,7 +831,7 @@ function AboutPage({ navigate, reduceMotion, openComposer }: PageProps) {
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, margin: '-60px' }}
               transition={reduceMotion ? { duration: 0.3 } : { duration: 0.6, delay: i * 0.08, ease: [0.22, 1, 0.36, 1] }}
-              className="liquid-glass-strong rounded-[1.25rem] p-6 md:p-7"
+              className={`liquid-glass-strong rounded-[1.25rem] p-6 md:p-7 ${group.wide ? 'sm:col-span-2' : ''}`}
             >
               <div className="flex items-center gap-3 mb-4">
                 <div className="liquid-glass p-2.5 rounded-[0.65rem]">
@@ -593,7 +851,8 @@ function AboutPage({ navigate, reduceMotion, openComposer }: PageProps) {
         </div>
       </section>
 
-      <section className="px-6 pb-24 max-w-5xl mx-auto">
+      <section className="relative px-6 pb-24 max-w-5xl mx-auto">
+        <Halo className="-z-10 -left-40 top-0 w-[620px] h-[480px]" />
         <motion.h2
           initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -628,15 +887,16 @@ function AboutPage({ navigate, reduceMotion, openComposer }: PageProps) {
         </div>
       </section>
 
-      <section className="px-6 py-24 border-t border-white/10 text-center">
+      <section className="px-6 py-24 border-t border-white/10 text-center relative overflow-hidden">
+        <Campfire ambient={ambient} />
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
           transition={{ duration: 0.8 }}
-          className="space-y-6 max-w-2xl mx-auto"
+          className="relative z-10 space-y-6 max-w-2xl mx-auto"
         >
-          <h2 className="text-3xl md:text-4xl font-display font-light tracking-tight italic text-white/85">
+          <h2 className="text-3xl md:text-4xl font-display font-light tracking-tight italic text-white/85 brillo-calido">
             Hablemos.
           </h2>
           <motion.button
@@ -846,8 +1106,8 @@ function ScrollProgress() {
   return (
     <motion.div
       aria-hidden
-      style={{ scaleX, transformOrigin: '0% 50%' }}
-      className="fixed top-0 left-0 right-0 h-[2px] z-50 bg-gradient-to-r from-white/70 via-white to-white/70 pointer-events-none"
+      className="fixed top-0 left-0 right-0 h-[2px] z-50 pointer-events-none"
+      style={{ scaleX, transformOrigin: '0% 50%', background: 'linear-gradient(90deg, color-mix(in srgb, var(--glow) 70%, transparent), #fff, color-mix(in srgb, var(--glow) 70%, transparent))' }}
     />
   );
 }
@@ -1189,6 +1449,29 @@ const fallbackByTheme: Record<Theme, string> = {
   aurora: 'bg-gradient-to-br from-violet-900 via-indigo-950 to-black',
 };
 
+/**
+ * Background depth of field: the scene is sharp behind the hero and goes soft and a little
+ * darker as you scroll into the content, so cards and text read over it (a focus pull).
+ * Driven by motion values: no React re-render while scrolling.
+ */
+function useBackgroundDepth(maxBlur: number) {
+  const { scrollY } = useScroll();
+  const vh = useRef(typeof window !== 'undefined' ? window.innerHeight : 800);
+  useEffect(() => {
+    const onResize = () => {
+      vh.current = window.innerHeight;
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const focus = useTransform(scrollY, (y) => Math.min(1, Math.max(0, (y - vh.current * 0.12) / (vh.current * 0.7))));
+  const filter = useTransform(focus, (f) => (maxBlur > 0 && f > 0.01 ? `blur(${(f * maxBlur).toFixed(2)}px)` : 'none'));
+  // A slight zoom hides the dark rim that blurring pulls in from outside the frame.
+  const scale = useTransform(focus, (f) => (maxBlur > 0 ? 1 + f * 0.05 : 1));
+  const dim = useTransform(focus, [0, 1], [0, 0.22]);
+  return { filter, scale, dim };
+}
+
 function nextTheme(t: Theme): Theme {
   return THEME_ORDER[(THEME_ORDER.indexOf(t) + 1) % THEME_ORDER.length];
 }
@@ -1304,6 +1587,8 @@ export default function ClassicSite({ route, pathname, navigate, openComposer, c
   const [lightVideo] = useState(
     () => lite || (typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 1024px)').matches),
   );
+  // Depth of field: blur only where the GPU can afford it per video frame; elsewhere just dim.
+  const depth = useBackgroundDepth(richEffects ? (lightVideo ? 6 : 10) : 0);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -1392,7 +1677,7 @@ export default function ClassicSite({ route, pathname, navigate, openComposer, c
   const openPalette = useCallback(() => setPaletteOpen(true), []);
   const closePalette = useCallback(() => setPaletteOpen(false), []);
 
-  const pageProps: PageProps = { navigate, reduceMotion, canHover: canHover && richEffects, openComposer };
+  const pageProps: PageProps = { navigate, reduceMotion, canHover: canHover && richEffects, openComposer, ambient: showVideo && richEffects };
 
   let pageEl: ReactNode = null;
   if (route === 'projects') pageEl = <ProjectsPage {...pageProps} />;
@@ -1402,7 +1687,7 @@ export default function ClassicSite({ route, pathname, navigate, openComposer, c
   else pageEl = <HomePage {...pageProps} />;
 
   return (
-    <div className="relative min-h-screen font-sans selection:bg-white/30 bg-black text-white">
+    <div data-tema={theme} className="cozy relative min-h-screen font-sans selection:bg-white/30 bg-black text-white">
       {richEffects && (
         <svg
           aria-hidden
@@ -1439,8 +1724,13 @@ export default function ClassicSite({ route, pathname, navigate, openComposer, c
 
       <div aria-hidden className="fixed inset-0 z-0 overflow-hidden">
         <div className={`absolute inset-0 ${fallbackByTheme[theme]}`} />
-        {showVideo && <BackgroundVideos theme={theme} onEnded={switchActive} light={lightVideo} />}
+        {showVideo && (
+          <motion.div className="absolute inset-0" style={{ filter: depth.filter, scale: depth.scale }}>
+            <BackgroundVideos theme={theme} onEnded={switchActive} light={lightVideo} />
+          </motion.div>
+        )}
         <div className={`absolute inset-0 pointer-events-none transition-colors duration-700 ${overlayByTheme[theme]}`} />
+        <motion.div className="absolute inset-0 pointer-events-none bg-black" style={{ opacity: depth.dim }} />
       </div>
 
       <ScrollProgress />
@@ -1474,7 +1764,7 @@ export default function ClassicSite({ route, pathname, navigate, openComposer, c
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-        className="relative z-10 w-full"
+        className="relative z-10 w-full overflow-x-clip"
       >
         {pageEl}
       </motion.main>
