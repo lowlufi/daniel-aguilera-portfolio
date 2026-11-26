@@ -1503,14 +1503,26 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   function disparaYa() {
     return s.mode === 'play' && !s.dead && !s.despegue && s.lockT >= LOCK_TIME && !!s.lockCand?.vivo() && s.ammo >= 1 && s.fireT <= 0.05 && !!s.spec.kit.misil;
   }
+  /** My lock is complete on a live target. */
+  function fijado() {
+    return s.mode === 'play' && !s.dead && s.lockT >= LOCK_TIME && !!s.lockCand?.vivo();
+  }
+  /** A fighter is about to fire a missile at me (its lock-on tell, cazas.ts avisoMisil). */
+  function meFijan() {
+    for (const f of s.fighters) if (f.avisoMisil > 0) return true;
+    return false;
+  }
   /** Every cockpit alert at once, in one list, most urgent first. */
   function alertasCabina(): Hud['alertas'] {
     if (s.mode !== 'play' || s.dead || s.attract) return [];
     const a: Hud['alertas'] = [];
     if (s.warn) a.push({ k: 'misil', t: 'Misil: bengalas', nivel: 'rojo' });
+    else if (meFijan()) a.push({ k: 'tefijan', t: '¡Te fijan!', nivel: 'rojo' });
+    // Phones show only the first two alerts: the lock goes before terrain and damage.
+    if (disparaYa()) a.push({ k: 'fijado', t: 'Fijado: ¡dispara!', nivel: 'verde' });
+    else if (fijado() && s.spec.kit.misil) a.push({ k: 'fijado', t: s.ammo < 1 ? 'Fijado: sin misiles' : 'Fijado: recargando', nivel: 'ambar' });
     if (s.terrenoK > 0.35) a.push({ k: 'terreno', t: 'Terreno: sube', nivel: 'rojo' });
     if (s.hp > 0 && s.hp <= Math.max(1, s.spec.hp * 0.25)) a.push({ k: 'dano', t: 'Daño crítico', nivel: 'rojo' });
-    if (disparaYa()) a.push({ k: 'fijado', t: 'Fijado: ¡dispara!', nivel: 'verde' });
     if (s.stallT > 0 && s.inv <= 0 && !s.congelado && !s.despegue) a.push({ k: 'perdida', t: 'Pérdida: acelera', nivel: 'ambar' });
     if (s.hielo > 0.5) a.push({ k: 'hielo', t: s.congelado ? 'Congelado: baja' : 'Hielo: baja', nivel: 'ambar' });
     if (s.nitroQuemado) a.push({ k: 'nitro', t: 'Nitro recalentado', nivel: 'ambar' });
@@ -1582,6 +1594,11 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     }
     if (avisados.size > 200) avisados.clear();
     AB.alertaMisil(cercaMisil);
+    // A fighter locking on (before it fires): its own high chirp, from its side.
+    if (on) for (const f of s.fighters) if (f.avisoMisil > 0) {
+      AB.teFijan(clamp((f.a.x - p.x) / 300, -1, 1));
+      break;
+    }
     // A harder alarm when several guided missiles, or a long-range one, are on the plane.
     let guided = 0;
     for (const th of threats) if (th.guiado && hyp(th.dx, th.dy) < 300) guided++;
@@ -4419,7 +4436,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     return {
       girar: t ? 'Mantén el lado «Sube» o «Baja» de la pantalla para girar' : modoRaton ? 'El avión sigue al cursor (o flechas / WASD)' : 'Flechas o WASD: la nariz va hacia donde apuntas · toque corto: ajuste fino',
       disparar: t ? 'La metralla dispara sola · toca 🚀 Misil para lanzar uno' : modoRaton ? 'Espacio: misil · clic izquierdo: metralla' : 'Espacio: misil · H o F: metralla',
-      fijar: 'Mantén la nariz 1 s sobre un enemigo: se fija y el misil lo persigue',
+      fijar: 'Mantén la nariz medio segundo sobre un enemigo: se fija y el misil lo persigue',
       bengala: t ? '¡Misil! Toca ✨ Bengalas o gira fuerte' : modoRaton ? '¡Misil! Clic derecho suelta bengalas, o gira fuerte' : '¡Misil! L o Enter sueltan bengalas, o gira fuerte',
       nitro: t ? 'Mantén Gas: nitro · sigue tocando rápido: super, hiper y mega (según el avión); si paras, frena' : 'Mantén E: nitro · sigue tocando E rápido: super, hiper y mega (según el avión); si paras, frena',
     }[k];
@@ -6491,7 +6508,6 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       AE.dibujar(g, a, sx(a.x), sy(a.y), s.t, (s.airFlash.get(a.id) ?? 0) > 0);
       AE.dibujarRayo(g, a, sx(a.x), sy(a.y), s.t);
     }
-    for (const f of s.fighters) CZ.dibujar(g, f, sx(f.a.x), sy(f.a.y), s.t);
     if (s.jefe) JF.dibujar(g, s.jefe, sx(s.jefe.x), sy(s.jefe.y), s.t, s.jefeFlash > 0);
     for (const q of s.proy) AE.dibujarProyectil(g, q, sx(q.x), sy(q.y), s.t);
 
@@ -6609,6 +6625,9 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     // The fireworks (up to 900 particles, 1–20 rects each) go into the same batch, in the same order as before.
     FU.dibujarFuegos(g, s.fuegos, sx, sy, s.t, vw, vh);
     if (loteFx) LT.terminar();
+    // Fighters on top of the smoke, trails and sparks (all kept): in a dogfight those used
+    // to bury the very planes the player is chasing.
+    for (const f of s.fighters) CZ.dibujar(g, f, sx(f.a.x), sy(f.a.y), s.t);
     GR.dibujar(g, s.sangre, sx, sy, vw, vh);
     // By day the glows go here, under the plane; graded, they go on top (below).
     if (!gradua) L.dibujarLuces(g, s.luces, toScreen, s.t, ySuperficie);
@@ -6859,21 +6878,64 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     // Scaled like the radar and the bubble, so they stay readable on PC at far zooms.
     dibujarPops(g, s.pops, sx, sy, vw, still || s.calma, clamp(Math.round(2 / view.s), 1, 6));
 
-    // Missile warnings at the edge of the screen (scaled with the zoom like the radar).
+    // Edge arrowheads for what matters off screen, at least 2 px a pixel-step so they read on
+    // phones, kept clear of the HUD bar and (touch) the key column.
+    const uBorde = Math.max(2, clamp(Math.round(2 / view.s), 1, 6));
+    const bordeIzq = 6 * uBorde, bordeDer = vw - 7 * uBorde - (view.touch ? Math.round(view.derecha / view.s) : 0);
+    const bordeArr = Math.max(30, Math.round(view.arriba / view.s) + 6 * uBorde), bordeAba = vh - A.DIRT - 6 * uBorde;
+    const flecha = (x: number, y: number, oscuro: string, medio: string, punta: string) => {
+      const u = uBorde;
+      const cx = clamp(Math.round(x), bordeIzq, bordeDer);
+      const cy = clamp(Math.round(y), bordeArr, bordeAba);
+      const lateral = x < 0 || x >= vw || cx !== Math.round(x);
+      const dir = lateral ? (x < vw / 2 ? -1 : 1) : y < vh / 2 ? -1 : 1;
+      for (let i = 0; i < 4; i++) {
+        const m = 3 - i;
+        if (lateral) A.R(g, cx + dir * i * u - (dir < 0 ? u : 0) - u, cy - (m + 1) * u, 3 * u, (2 * m + 3) * u, oscuro);
+        else A.R(g, cx - (m + 1) * u, cy + dir * i * u - (dir < 0 ? u : 0) - u, (2 * m + 3) * u, 3 * u, oscuro);
+      }
+      for (let i = 0; i < 4; i++) {
+        const m = 3 - i;
+        const c = i === 3 ? punta : medio;
+        if (lateral) A.R(g, cx + dir * i * u - (dir < 0 ? u : 0), cy - m * u, u, (2 * m + 1) * u, c);
+        else A.R(g, cx - m * u, cy + dir * i * u - (dir < 0 ? u : 0), (2 * m + 1) * u, u, c);
+      }
+    };
+    const fuera = (x: number, y: number) => x < 0 || x >= vw || y < 0 || y >= vh;
+
+    // Enemy fighters off screen (the phone view is only ~234 px tall): one arrowhead each,
+    // up to two screens away; red and blinking while it is locking on to me.
+    if (s.mode === 'play' && !s.dead && !s.attract) {
+      let n = 0;
+      for (const f of s.fighters) {
+        const x = sx(f.a.x), y = sy(f.a.y);
+        if (!fuera(x, y) || Math.abs(x - vw / 2) > vw * 2 || Math.abs(y - vh / 2) > vh * 2.5) continue;
+        if (f.avisoMisil > 0) {
+          if (Math.floor(s.t * 10) % 2) flecha(x, y, '#3a1a2a', P.red, P.white);
+        } else flecha(x, y, '#22183f', f.jefa ? P.gold : '#c4a8ff', '#fff8e7');
+        if (++n >= 6) break;
+      }
+    }
+
+    // Missiles coming at me from off screen: big red arrowheads, blinking.
     if (s.mode === 'play' && !s.dead && Math.floor(s.t * 8) % 2) {
-      const u = clamp(Math.round(2 / view.s), 1, 6);
       for (const sh of s.shots) {
         if (!sh.enemy || sh.tgt !== p) continue;
-        const x = sx(sh.m.x);
-        const y = sy(sh.m.y);
-        if (x >= 0 && x < vw && y >= 0 && y < vh) continue;
-        const cx = clamp(x, 6 * u, vw - 7 * u);
-        const cy = clamp(y, 30 * u, vh - A.DIRT - 6 * u);
-        D.disc(g, cx, cy, 4 * u, P.red0);
-        D.disc(g, cx, cy, 3 * u, P.red);
-        A.R(g, cx, cy - 2 * u, u, 3 * u, P.white);
-        A.R(g, cx, cy + 2 * u, u, u, P.white);
+        const x = sx(sh.m.x), y = sy(sh.m.y);
+        if (fuera(x, y)) flecha(x, y, '#3a1a2a', P.red, P.white);
       }
+    }
+
+    // A missile closing in: the screen edge pulses red (four flat strips, no gradient).
+    if (s.mode === 'play' && !s.dead && s.warn) {
+      const b = uBorde * 2;
+      g.globalAlpha = (Math.floor(s.t * 6) % 2 ? 0.55 : 0.25) * (still || s.calma ? 0.4 : 1);
+      g.fillStyle = '#ff2a3a';
+      g.fillRect(0, 0, vw, b);
+      g.fillRect(0, vh - b, vw, b);
+      g.fillRect(0, b, b, vh - 2 * b);
+      g.fillRect(vw - b, b, b, vh - 2 * b);
+      g.globalAlpha = 1;
     }
 
     // Guns that fired from outside the view (flak, rockets, rifles): an orange arrowhead at
@@ -6925,15 +6987,24 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       const cx = sx(q.x), cy = sy(q.y);
       const k = Math.min(1, s.lockT / LOCK_TIME);
       const locked = k >= 1;
-      if (!locked || Math.floor(s.t * 8) % 2) {
-        const r = Math.round(s.lockCand.r + 6 + (1 - k) * 14);
-        const col = locked ? P.red : P.gold;
+      if (fuera(cx, cy)) {
+        // Locked on something past the edge of the (small, on phones) view: point at it.
+        if (!locked || Math.floor(s.t * 6) % 2) flecha(cx, cy, '#1a1438', locked ? P.red : P.gold, P.white);
+      } else {
+        // Acquiring: gold, blinking faster as it closes in. Locked: solid red, breathing.
+        const ve = !locked && Math.floor(s.t * (4 + 12 * k)) % 2 === 0;
+        const r = Math.round(s.lockCand.r + 6 + (1 - k) * 14 + (locked ? Math.floor(s.t * 5) % 2 : 0));
+        const col = locked ? P.red : ve ? P.white : P.gold;
         for (const [ux, uy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-          A.R(g, cx + ux * r - (ux > 0 ? 3 : 0), cy + uy * r - (uy > 0 ? 0 : 0), 4, 1, col);
-          A.R(g, cx + ux * r - (ux > 0 ? 0 : 0), cy + uy * r - (uy > 0 ? 3 : 0), 1, 4, col);
+          const x0 = cx + ux * r - (ux > 0 ? 5 : 0), y0 = cy + uy * r - (uy > 0 ? 5 : 0);
+          // Ink first, so the brackets read on a bright sky too.
+          A.R(g, x0 - 1, cy + uy * r - (uy > 0 ? 1 : 0) - 1, 7, 4, '#1a1438');
+          A.R(g, cx + ux * r - (ux > 0 ? 1 : 0) - 1, y0 - 1, 4, 7, '#1a1438');
+          A.R(g, x0, cy + uy * r - (uy > 0 ? 1 : 0), 5, 2, col);
+          A.R(g, cx + ux * r - (ux > 0 ? 1 : 0), y0, 2, 5, col);
         }
         // Pixel font (not an antialiased TrueType): the reticle is on screen all battle long.
-        if (locked) escribir(g, 'FIJADO', cx - Math.round(anchoLetrero('FIJADO') / 2), cy - r - 9, P.red, '#1a1438');
+        if (locked) escribir(g, 'FIJADO', cx - Math.round(anchoLetrero('FIJADO') / 2), cy - r - 10, P.red, '#1a1438');
       }
     }
 
@@ -7417,6 +7488,45 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   }
   let hudLenta = '';
   let hudT = 0;
+
+  /*
+   * Weapon keys (touch): how far each weapon is from ready, written straight into CSS
+   * custom properties on the keys' column every frame — no React render. 1 = just fired
+   * or empty, 0 = ready; an empty weapon shows its emergency reserve filling instead of
+   * the short cooldown. When one becomes ready again its key pops (Web Animations API).
+   */
+  let armasEl: HTMLElement | null = null;
+  const armasPrev: Record<string, number> = {};
+  const POP: Keyframe[] = [
+    { transform: 'scale(1.18)', backgroundColor: '#fff3b0', outline: '3px solid #ffd84a' },
+    { transform: 'scale(1)', outline: '3px solid rgba(255,216,74,0)' },
+  ];
+  const armasDesde: Record<string, number> = {};
+  function pintarArma(k: string, v: number, vacio: boolean) {
+    const el = armasEl!;
+    const q = Math.round(Math.min(1, Math.max(0, v)) * 100) / 100;
+    const antes = armasPrev[k];
+    if (antes === q) return;
+    armasPrev[k] = q;
+    el.style.setProperty(`--cd-${k}`, String(q));
+    const tecla = el.querySelector<HTMLElement>(`[data-cd="${k}"]`);
+    if (!tecla) return;
+    tecla.toggleAttribute('data-vacio', vacio);
+    if (q > 0 && !(antes > 0)) armasDesde[k] = s.t;
+    // Ready again after a wait worth noticing (a reserve, the flares' 2 s), not a quick refire.
+    if (q === 0 && antes > 0 && s.t - (armasDesde[k] ?? s.t) > 1 && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+      tecla.animate(POP, { duration: 420, easing: 'ease-out' });
+  }
+  function pintarArmas() {
+    if (!armasEl || s.mode !== 'play') return;
+    const km = s.spec.kit.misil;
+    const sinMisil = s.ammo < 1, sinBomba = s.bombAmmo < 1, sinBengala = s.flares < 1;
+    pintarArma('misil', sinMisil ? 1 - s.reloadT / reservaT('misil') : s.fireT / km.cadencia, sinMisil);
+    pintarArma('bomba', sinBomba ? 1 - s.bombReloadT / reservaT('bomba') : s.bombT / (s.spec.bombCd * (s.boost === 'bombas' ? 0.5 : 1)), sinBomba);
+    pintarArma('bengala', sinBengala ? 1 - s.flareT / reservaT('bengala') : s.flareCd / FLARE_CD, sinBengala);
+    pintarArma('metralla', s.heat, false);
+    pintarArma('nitro', s.nitroCalor, false);
+  }
   /** The HUD's key without the fast-ticking numbers. */
   function claveLenta(h: Hud) {
     const { altitude, heat, nitroK, wind, hielo, score, left, boostT, boss, mision } = h;
@@ -7803,6 +7913,7 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       precalT = now;
       precalentarFondo(0);
     }
+    pintarArmas();
     s.hudT -= dtCuadro;
     if (s.hudT <= 0) {
       s.hudT = 0.08;
@@ -7824,12 +7935,17 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   };
   raf = requestAnimationFrame(frame);
 
-  if (import.meta.env.DEV || import.meta.env.VITE_PRUEBAS === "1") (window as unknown as { __vuelo: unknown }).__vuelo = { s, input, view, fit, zoom, calidad, MED, start, nextWave, presion, poder, step, draw, LT, JF, HG, cambiarMapa, prepararTormenta, cambiarAvion, impactoBomba, hurtFighter, MS, GR, G, AE, CZ, FA, AB, ground, abatirAereo, hurtCar, spawnAir, A, AD, drawPlaneGiro, mar, AG, blast };
+  if (import.meta.env.DEV || import.meta.env.VITE_PRUEBAS === "1") (window as unknown as { __vuelo: unknown }).__vuelo = { s, input, view, fit, zoom, calidad, MED, nuevoCaza, start, nextWave, presion, poder, step, draw, LT, JF, HG, cambiarMapa, prepararTormenta, cambiarAvion, impactoBomba, hurtFighter, MS, GR, G, AE, CZ, FA, AB, ground, abatirAereo, hurtCar, spawnAir, A, AD, drawPlaneGiro, mar, AG, blast };
 
   return {
     start,
     demo,
     attract,
+    /** The touch keys' column: the engine paints each weapon's cooldown on it (see pintarArmas). */
+    setArmasEl(el: HTMLElement | null) {
+      armasEl = el;
+      for (const k in armasPrev) delete armasPrev[k];
+    },
     /** Touch controls write here; the keyboard is merged in. */
     /** The difficulty dial right now: 1 on wave 1 with a bare plane … PRESION_MAX (see `factorPresion`). */
     presion,

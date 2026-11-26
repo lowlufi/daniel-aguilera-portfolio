@@ -936,7 +936,31 @@ function spriteCaza(m: ModeloAvion, f: number, jefa: boolean, fase: number, gas:
   if (f > 3) q.scale(1, -1);
   (jefa ? cabezaMargarita : cabezaRaton)(q, f >= 2 && f <= 4);
   q.restore();
+  c = conHalo(c);
   SPR_CAZA.set(key, c);
+  return c;
+}
+
+/*
+ * A 1 px pale rim outside the dark ink: the lilac mice used to melt into the lilac dusk
+ * and night skies (and the desaturated day filter). Dark ink + pale rim reads on any
+ * background. Baked once per sprite (4 blits + a fill), free per frame.
+ */
+const HALO = 'rgba(255, 244, 214, 0.92)';
+function conHalo(src: HTMLCanvasElement): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = src.width;
+  c.height = src.height;
+  const q = c.getContext('2d')!;
+  q.drawImage(src, -1, 0);
+  q.drawImage(src, 1, 0);
+  q.drawImage(src, 0, -1);
+  q.drawImage(src, 0, 1);
+  q.globalCompositeOperation = 'source-in';
+  q.fillStyle = HALO;
+  q.fillRect(0, 0, c.width, c.height);
+  q.globalCompositeOperation = 'source-over';
+  q.drawImage(src, 0, 0);
   return c;
 }
 
@@ -1000,6 +1024,15 @@ export function dibujar(g: Ctx, c: Caza, x: number, y: number, t: number): void 
     A.R(g, -2, a.alabeo >= 0 ? -3 : 3, 1, 1, '#6afc9a');
   }
   g.restore();
+  // Locking on to the player: a red diamond of corner ticks round the fighter, blinking, so
+  // the one about to fire stands out in a crowd (the wing blink alone was 4×2 px).
+  if (c.avisoMisil > 0 && Math.floor(t * 10) % 2 === 0) {
+    const cx = Math.round(x), cy = Math.round(y), r = 15;
+    for (const [dx, dy] of [[0, -r], [r, 0], [0, r], [-r, 0]]) {
+      A.R(g, cx + dx - 2, cy + dy - 2, 5, 5, '#3a1a2a');
+      A.R(g, cx + dx - 1, cy + dy - 1, 3, 3, '#ff2a3a');
+    }
+  }
   // Health pips once damaged (the boss has her bar on the HUD).
   if (c.hp < c.hpMax && !c.jefa) {
     const bw = 12;

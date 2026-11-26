@@ -4152,6 +4152,14 @@ export function avisoLanzamiento(pan = 0): void {
   evento('aviso-lanza', 0.33, (m, t) => unaVez(m, 'aviso-lanza', 0.2 * cede(), 1, t, lado(pan) * 0.5, LIMITE + 4));
 }
 
+/**
+ * Un caza enemigo está fijando el avión (su aviso antes de lanzar): el mismo aviso,
+ * más agudo y corto, repetido cada 0,45 s desde su lado mientras dure.
+ */
+export function teFijan(pan = 0): void {
+  evento('te-fijan', 0.45, (m, t) => unaVez(m, 'aviso-lanza', 0.13 * cede(), 1.7, t, lado(pan) * 0.5, LIMITE + 4));
+}
+
 /* ────────────────────────── picada ────────────────────────── */
 
 let picadaL: Loop | null = null;

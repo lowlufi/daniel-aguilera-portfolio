@@ -795,6 +795,50 @@ html.lite .liquid-glass-strong::before {
   }
 }
 
+/* Weapon keys: the engine writes --cd-<weapon> (1 just fired/empty … 0 ready) on the key
+   column every frame; a dark sweep covers the part of the key still reloading and opens
+   clockwise until the key is clear. An empty weapon greys out while its reserve fills. */
+.hud-touch[data-cd]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(from 0deg, transparent calc((1 - var(--cd, 0)) * 360deg), rgba(34, 24, 63, 0.62) 0);
+}
+.hud-touch[data-cd='misil'] { --cd: var(--cd-misil, 0); }
+.hud-touch[data-cd='bomba'] { --cd: var(--cd-bomba, 0); }
+.hud-touch[data-cd='bengala'] { --cd: var(--cd-bengala, 0); }
+/* Gun and nitro: heat, not a reload — a red sweep that grows as they warm up. */
+.hud-touch[data-cd='metralla'] { --cd: var(--cd-metralla, 0); }
+.hud-touch[data-cd='nitro'] { --cd: var(--cd-nitro, 0); }
+.hud-touch[data-cd='metralla']::after,
+.hud-touch[data-cd='nitro']::after {
+  background: conic-gradient(from 0deg, rgba(232, 60, 70, 0.55) calc(var(--cd, 0) * 360deg), transparent 0);
+}
+.hud-touch[data-vacio] > span:not(.hud-municion) {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+.hud-municion {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  z-index: 1;
+  min-width: 1.05rem;
+  padding: 0 3px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1.05rem;
+  text-align: center;
+  color: #fff8e7;
+  background: #3a2a6a;
+}
+.hud-municion-vacia {
+  background: #d8324a;
+}
+
 /* First-flight tutorial: a golden ring pulses round the key the step talks about. */
 @keyframes hud-guia {
   0%, 100% { outline-color: rgba(255, 216, 74, 0.95); outline-offset: 3px; }

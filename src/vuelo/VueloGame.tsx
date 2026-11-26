@@ -1320,6 +1320,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
       game.current?.setRadar(r ? { x: b ? Math.min(r.right, b.left - 6) : r.right, y: r.top } : null);
     };
     medir();
+    game.current?.setArmasEl(botonesRef.current);
     const ro = new ResizeObserver(medir);
     if (botonesRef.current) ro.observe(botonesRef.current);
     if (barraRef.current) ro.observe(barraRef.current);
@@ -1327,6 +1328,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
     return () => {
       ro.disconnect();
       window.removeEventListener('resize', medir);
+      game.current?.setArmasEl(null);
     };
   }, [conBotones, movil, barraH]);
   useEffect(() => {
@@ -1343,6 +1345,15 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
   useEffect(() => {
     if (avisoMisil) vibrar([30, 40, 30]);
   }, [avisoMisil]);
+  // A fighter locking on to me: one long buzz; my own lock completing: a short tick.
+  const teFijan = phase === 'play' && touchUi && !!hud?.alertas.some((x) => x.k === 'tefijan');
+  useEffect(() => {
+    if (teFijan) vibrar(60);
+  }, [teFijan]);
+  const fijadoYa = phase === 'play' && touchUi && !!hud?.alertas.some((x) => x.k === 'fijado');
+  useEffect(() => {
+    if (fijadoYa) vibrar(15);
+  }, [fijadoYa]);
   const onSkyDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (control === 'volante') return;
     if (control === 'tocar') {
@@ -2618,19 +2629,19 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
                 <Px i="nuclear" s={2.5} />
               </TouchButton>
             )}
-            <TouchButton fila big label={hud?.warn ? 'Bengalas: ¡misil encima!' : 'Bengalas'} corto="Bengalas" alerta={!!hud?.warn} guia={tutoVisible && tuto === 2} {...hold('flare')}>
+            <TouchButton fila big label={hud?.warn ? 'Bengalas: ¡misil encima!' : 'Bengalas'} corto="Bengalas" alerta={!!hud?.warn} guia={tutoVisible && tuto === 2} cd="bengala" n={hud?.flares} {...hold('flare')}>
               <Px i="bengala" s={3} />
             </TouchButton>
-            <TouchButton fila big label={hud?.disparaYa ? 'Misil: blanco fijado, ¡dispara!' : 'Misil'} guia={(tutoVisible && tuto === 1) || !!hud?.disparaYa} {...hold('fire')}>
+            <TouchButton fila big label={hud?.disparaYa ? 'Misil: blanco fijado, ¡dispara!' : 'Misil'} corto={hud?.disparaYa ? '¡Dispara!' : 'Misil'} guia={(tutoVisible && tuto === 1) || !!hud?.disparaYa} cd="misil" n={hud?.ammo} {...hold('fire')}>
               <Px i="misil" s={3} />
             </TouchButton>
-            <TouchButton fila label={hud?.hot ? 'Metralla: recalentada' : 'Metralla'} corto={hud?.hot ? '¡Calor!' : 'Balas'} active={!!hud?.hot} {...hold('gun')}>
+            <TouchButton fila label={hud?.hot ? 'Metralla: recalentada' : 'Metralla'} corto={hud?.hot ? '¡Calor!' : 'Balas'} active={!!hud?.hot} cd="metralla" {...hold('gun')}>
               <Px i="bala" s={2.5} />
             </TouchButton>
-            <TouchButton fila label="Bomba" {...hold('bomb')}>
+            <TouchButton fila label="Bomba" cd="bomba" n={hud?.bombs} {...hold('bomb')}>
               <Px i="bomba" s={2.5} />
             </TouchButton>
-            <TouchButton fila label={hud?.nitro === 'carga' ? 'Acelerar (nitro recalentado)' : 'Acelerar y nitro (mantener)'} corto={hud?.nitro === 'carga' ? '¡Calor!' : 'Nitro'} active={hud?.throttle === 1 || hud?.nitro === 'activo'} {...throttle(1)}>
+            <TouchButton fila label={hud?.nitro === 'carga' ? 'Acelerar (nitro recalentado)' : 'Acelerar y nitro (mantener)'} corto={hud?.nitro === 'carga' ? '¡Calor!' : 'Nitro'} active={hud?.throttle === 1 || hud?.nitro === 'activo'} cd="nitro" {...throttle(1)}>
               {hud?.nitro === 'activo' ? <Px i="llama" s={2.5} /> : (
                 <span className="relative inline-flex">
                   <Px i="acelerar" s={2.5} />
@@ -2748,13 +2759,19 @@ function AvisoMayorEdad({ onAceptar, onCancelar }: { onAceptar: () => void; onCa
   );
 }
 
-function TouchButton({ label, corto, big, fila, active, alerta, guia, children, ...rest }: { label: string; corto?: string; big?: boolean; fila?: boolean; active?: boolean; alerta?: boolean; guia?: boolean; children: ReactNode } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+/**
+ * `cd` names the weapon whose cooldown the engine paints on this key (a dark sweep that
+ * opens clockwise as it gets ready, see .hud-touch[data-cd] in index.css); `n` is the
+ * rounds left, shown as a badge in the corner.
+ */
+function TouchButton({ label, corto, big, fila, active, alerta, guia, cd, n, children, ...rest }: { label: string; corto?: string; big?: boolean; fila?: boolean; active?: boolean; alerta?: boolean; guia?: boolean; cd?: string; n?: number; children: ReactNode } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   const [down, setDown] = useState(false);
   return (
     <button
       type="button"
-      aria-label={label}
-      className={`hud-touch flex flex-col items-center justify-center ${active ? 'hud-touch-on' : ''} ${down ? 'hud-touch-down' : ''} ${alerta ? 'hud-touch-alerta' : ''} ${guia ? 'hud-touch-guia' : ''} ${
+      aria-label={n !== undefined ? `${label}: ${n}` : label}
+      data-cd={cd}
+      className={`hud-touch relative flex flex-col items-center justify-center ${active ? 'hud-touch-on' : ''} ${down ? 'hud-touch-down' : ''} ${alerta ? 'hud-touch-alerta' : ''} ${guia ? 'hud-touch-guia' : ''} ${
         // In the single right-edge column the keys share its height (the big ones a larger share).
         fila
           ? `min-h-0 w-full ${big ? 'flex-[1.2]' : 'flex-1'}`
@@ -2781,6 +2798,9 @@ function TouchButton({ label, corto, big, fila, active, alerta, guia, children, 
     >
       <span aria-hidden className="grid min-h-6 place-items-center leading-none">{children}</span>
       <span aria-hidden className="mt-0.5 whitespace-nowrap text-[11px] font-black leading-none tracking-tight text-[#3a2a6a]">{corto ?? label}</span>
+      {n !== undefined && (
+        <span aria-hidden className={`hud-municion ${n < 1 ? 'hud-municion-vacia' : ''}`}>{n}</span>
+      )}
     </button>
   );
 }
