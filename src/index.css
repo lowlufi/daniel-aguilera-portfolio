@@ -1017,6 +1017,15 @@ html.lite .luz-ambiente {
 .vista-proyecto.is-on video {
   transform: scale(1);
 }
+/* Touch screens: the card is taller than the footage and nobody hovers, so show it brighter. */
+@media (hover: none) {
+  .vista-proyecto video {
+    opacity: 0.7;
+  }
+  .vista-proyecto::after {
+    background: linear-gradient(180deg, rgba(10, 8, 6, 0.2) 0%, rgba(10, 8, 6, 0.45) 50%, rgba(10, 8, 6, 0.8) 100%) !important;
+  }
+}
 .vista-proyecto::after {
   content: '';
   position: absolute;
