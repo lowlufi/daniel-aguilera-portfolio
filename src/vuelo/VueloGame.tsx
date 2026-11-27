@@ -549,6 +549,8 @@ function Radio({ quien, texto, top }: { quien: string; texto: string; top: numbe
 type PuenteAndroid = { abrirExterno: (url: string) => void; salir: () => void };
 const appAndroid: PuenteAndroid | null =
   typeof window !== 'undefined' ? ((window as unknown as { AppAndroid?: PuenteAndroid }).AppAndroid ?? null) : null;
+/** Store edition (App Store / Google Play builds set VITE_TIENDA=1): the +18 gore mode is left out. */
+const TIENDA = import.meta.env.VITE_TIENDA === '1';
 /** An Android phone in the browser: it gets the APK download instead of the web install. */
 const esAndroidWeb = !appAndroid && typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
 
@@ -991,13 +993,14 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
   };
   const [gore, setGore] = useState(() => {
     try {
-      return localStorage.getItem('vuelo-gore') === '1' && !!localStorage.getItem('vuelo-gore-18');
+      return !TIENDA && localStorage.getItem('vuelo-gore') === '1' && !!localStorage.getItem('vuelo-gore-18');
     } catch {
       return false;
     }
   });
   const [avisoGore, setAvisoGore] = useState(false);
   const toggleGore = (on: boolean) => {
+    if (TIENDA && on) return;
     if (on && !mayorEdad()) {
       setAvisoGore(true);
       return;
@@ -2195,6 +2198,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
                 </span>
                 <input type="checkbox" role="switch" checked={zoomAuto} onChange={(e) => toggleZoomAuto(e.target.checked)} className="hud-switch" />
               </label>
+              {!TIENDA && (
               <label className="hud-ajuste">
                 <span>
                   Versión +18 (GORE)
@@ -2202,6 +2206,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
                 </span>
                 <input type="checkbox" role="switch" checked={gore} onChange={(e) => toggleGore(e.target.checked)} className="hud-switch" />
               </label>
+              )}
               {!touchUi && (
                 <label className="hud-ajuste">
                   <span>
@@ -2469,6 +2474,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
                   </span>
                   <input type="checkbox" role="switch" checked={zoomAuto} onChange={(e) => toggleZoomAuto(e.target.checked)} className="hud-switch" />
                 </label>
+                {!TIENDA && (
                 <label className="hud-ajuste">
                   <span>
                     Versión +18 (GORE)
@@ -2476,6 +2482,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
                   </span>
                   <input type="checkbox" role="switch" checked={gore} onChange={(e) => toggleGore(e.target.checked)} className="hud-switch" />
                 </label>
+                )}
                 {!touchUi && (
                   <label className="hud-ajuste">
                     <span>
@@ -2561,7 +2568,7 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
           </div>
         </div>
       )}
-      {avisoGore && (
+      {!TIENDA && avisoGore && (
         <AvisoMayorEdad
           onCancelar={() => setAvisoGore(false)}
           onAceptar={() => {
