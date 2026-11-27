@@ -22,8 +22,8 @@ const sinWeb = args.includes('--sin-web');
 const tienda = args.includes('--tienda');
 const instalar = args.includes('--instalar');
 
-const VERSION = '1.6';
-const COMPILACION = '7';
+const VERSION = '1.6.1';
+const COMPILACION = '8';
 const NOMBRE = 'Escuadrón Dui';
 const app = path.join(ios, 'build', `${NOMBRE}.app`);
 const contenido = path.join(app, 'Contents');

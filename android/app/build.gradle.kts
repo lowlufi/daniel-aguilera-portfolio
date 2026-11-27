@@ -22,9 +22,9 @@ val hayFirma = firma.getProperty("storeFile") != null
  * sets them from --version-code / --version-name). The fallbacks keep a plain
  * local build working.
  */
-val codigoVersion = (System.getenv("ESCUADRON_VERSION_CODE")?.takeIf { it.isNotBlank() } ?: "7").toIntOrNull()
+val codigoVersion = (System.getenv("ESCUADRON_VERSION_CODE")?.takeIf { it.isNotBlank() } ?: "8").toIntOrNull()
     ?: throw GradleException("ESCUADRON_VERSION_CODE debe ser un número entero")
-val nombreVersion = System.getenv("ESCUADRON_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.6"
+val nombreVersion = System.getenv("ESCUADRON_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.6.1"
 
 android {
     namespace = "cl.danieleduardo.escuadrondui"

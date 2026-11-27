@@ -549,6 +549,14 @@ function Radio({ quien, texto, top }: { quien: string; texto: string; top: numbe
 type PuenteAndroid = { abrirExterno: (url: string) => void; salir: () => void };
 const appAndroid: PuenteAndroid | null =
   typeof window !== 'undefined' ? ((window as unknown as { AppAndroid?: PuenteAndroid }).AppAndroid ?? null) : null;
+/** The game's privacy policy (linked from Settings and Credits; both stores require it). */
+const URL_PRIVACIDAD = 'https://danieleduardo.cl/privacidad#escuadron-dui';
+/** Inside the Android / Apple app it opens in the system browser, so the game keeps its state. */
+const abrirPrivacidad = (e: { preventDefault: () => void }) => {
+  if (!appAndroid) return;
+  e.preventDefault();
+  appAndroid.abrirExterno(URL_PRIVACIDAD);
+};
 /** Store edition (App Store / Google Play builds set VITE_TIENDA=1): the +18 gore mode is left out. */
 const TIENDA = import.meta.env.VITE_TIENDA === '1';
 /** An Android phone in the browser: it gets the APK download instead of the web install. */
@@ -2258,9 +2266,14 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
                 )}
               </div>
             </div>
-            <button type="button" onClick={() => { menu.volver(); setPhase('titulo'); }} className={`${TECLA} self-start px-3`}>
-              ← Volver
-            </button>
+            <div className="flex flex-wrap items-center gap-3">
+              <button type="button" onClick={() => { menu.volver(); setPhase('titulo'); }} className={`${TECLA} px-3`}>
+                ← Volver
+              </button>
+              <a href={URL_PRIVACIDAD} target="_blank" rel="noopener noreferrer" onClick={abrirPrivacidad} className="text-xs font-bold text-[#c8c0e0] underline underline-offset-2 hover:text-white">
+                Política de privacidad
+              </a>
+            </div>
           </div>
         </div>
       )}
@@ -2298,6 +2311,11 @@ export default function VueloGame({ navigate }: { navigate: (to: string) => void
             <p className="mt-3 text-sm text-white/80">A Dui, Lulu y Almendrita, por inspirar cada vuelo.</p>
             <p className="mt-16 text-2xl font-black">¡Gracias por jugar!</p>
             <p className="mt-2 text-sm text-white/70">© 2026 {AUTOR} · danieleduardo.cl</p>
+            <p className="mt-2 text-sm">
+              <a href={URL_PRIVACIDAD} target="_blank" rel="noopener noreferrer" onClick={abrirPrivacidad} className="font-bold text-[#c9b4ff] underline underline-offset-2">
+                Política de privacidad
+              </a>
+            </p>
           </div>
           <button type="button" autoFocus onClick={() => { menu.volver(); setPhase('titulo'); }} className={`${BTN} fixed bottom-5 left-1/2 z-40 h-12 -translate-x-1/2`}>
             ← Volver
