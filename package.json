@@ -11,7 +11,8 @@
     "lint": "tsc --noEmit",
     "android:apk": "node android/build-apk.mjs",
     "android:aab": "node android/build-apk.mjs --aab",
-    "ios:preparar": "node ios/preparar.mjs"
+    "ios:preparar": "node ios/preparar.mjs",
+    "mac:app": "node ios/mac-app.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.14",
