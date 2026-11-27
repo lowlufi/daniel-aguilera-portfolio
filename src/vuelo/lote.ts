@@ -31,6 +31,16 @@ const versiones: number[] = [];
 
 /** Pruebas: dibujar sin el lote, como antes (para comparar píxel a píxel). */
 let solo2D = false;
+/**
+ * Sprites drawn smaller than one canvas pixel per art pixel (the farthest zoom): sampled
+ * with LINEAR instead of NEAREST, so shrinking averages the art pixels instead of
+ * dropping every other one (which made sprites flicker and skies stripe).
+ */
+let suave = false, suaveHecho = false;
+export function suavizar(v: boolean): void {
+  suave = v;
+}
+
 export function forzar2D(v: boolean): void {
   solo2D = v;
 }
@@ -247,13 +257,21 @@ function pintar() {
     if (!t) {
       t = texturas[i] = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, suave ? gl.LINEAR : gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     } else gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, paginas[i].c);
     versiones[i] = paginas[i].v;
+  }
+  if (suave !== suaveHecho) {
+    for (const t of texturas) {
+      if (!t) continue;
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, suave ? gl.LINEAR : gl.NEAREST);
+    }
+    suaveHecho = suave;
   }
   gl.bufferSubData(gl.ARRAY_BUFFER, 0, datos.subarray(0, nq * 6 * FLOTANTES));
   for (let i = 0; i < tramoPag.length; i++) {

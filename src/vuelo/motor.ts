@@ -761,6 +761,24 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
   // HUD encima y un transform CSS en cada cambio de zoom, que lo sacan del
   // camino de baja latencia y en algunos Android lo hacen parpadear.)
   const gPantalla = canvas.getContext('2d', { alpha: false })!;
+  /*
+   * At the farthest zoom the canvas holds fewer pixels than the art (r < 1): drawImage there
+   * must filter, or it keeps one art pixel of every two and sprites flicker. Every drawing
+   * module turns smoothing off for crisp pixels, so this context keeps it on while that zoom
+   * lasts (fit() sets `suaveLejos`); at every other zoom it behaves as before.
+   */
+  let suaveLejos = false;
+  {
+    const d = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, 'imageSmoothingEnabled');
+    if (d?.get && d.set) {
+      const get = d.get, set = d.set;
+      Object.defineProperty(gPantalla, 'imageSmoothingEnabled', {
+        configurable: true,
+        get() { return get.call(this); },
+        set(v: boolean) { set.call(this, v || suaveLejos); },
+      });
+    }
+  }
   let g = gPantalla;
   const frente = document.createElement('canvas');
   const gFrente = frente.getContext('2d')!;
@@ -784,8 +802,27 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
    */
   /** `auto`: extra steps out from the auto zoom (0 or 1); `autoOn`: the setting. */
   /** `rx`, `ry`: real canvas pixels per virtual pixel (1, or less when the quality governor lowers the resolution). */
-  const view = { vw: 400, vh: 240, s: 2, levels: [2], zi: 0, touch: false, want: 1, sinLejos: false, arriba: 64, derecha: 0, radar: null as { x: number; y: number } | null, auto: 0, autoOn: true, rx: 1, ry: 1 };
+  const view = { vw: 400, vh: 240, s: 2, levels: [2], zi: 0, zb: 0, touch: false, want: 1, sinLejos: false, arriba: 64, derecha: 0, radar: null as { x: number; y: number } | null, auto: 0, autoOn: true, rx: 1, ry: 1 };
   let autoZoomT = 0;
+  /** Auto zoom: the speed step (0/1, with hysteresis) and how long it has wanted to come back in. */
+  let autoVel = 0, autoCalma = 0;
+  /**
+   * A fighter, or a missile after me, near the edge of what the player's own zoom shows
+   * (beyond 40% of the half-view from the plane, within ~1.1 views): worth stepping out
+   * for. Measured against that base view, not the zoomed-out one, so stepping out
+   * doesn't by itself end the reason to.
+   */
+  function peligroAlBorde(p: { x: number; y: number }) {
+    const base = view.levels[view.zb] ?? view.s;
+    const hx = (view.vw * view.s) / base / 2, hy = (view.vh * view.s) / base / 2;
+    const cerca = (x: number, y: number) => {
+      const dx = Math.abs(x - p.x), dy = Math.abs(y - p.y);
+      return dx < hx * 2.2 && dy < hy * 2.2 && (dx > hx * 0.8 || dy > hy * 0.8);
+    };
+    for (const f of s.fighters) if (cerca(f.a.x, f.a.y)) return true;
+    for (const sh of s.shots) if (sh.enemy && sh.tgt === p && sh.m.t >= 0 && cerca(sh.m.x, sh.m.y)) return true;
+    return false;
+  }
   /*
    * Adaptive quality, from full to lightest. The canvas resolution goes down
    * first (`css`: most real canvas pixels per CSS pixel; on a phone the GPU
@@ -1425,8 +1462,14 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     // Keep the scale the player chose (1 CSS px by default) when the window changes.
     let best = 0;
     for (let i = 0; i < view.levels.length; i++) if (Math.abs(Math.log(view.levels[i] / view.want)) < Math.abs(Math.log(view.levels[best] / view.want))) best = i;
-    // Auto zoom: fast flight pulls the camera one step farther out.
-    view.zi = Math.min(view.levels.length - 1, best + view.auto);
+    // Auto zoom: speed and fights pull the camera up to two steps farther out, but not
+    // to the far levels where the sprites turn to specks (under ~0.6 CSS px per art
+    // pixel on phones, 0.5 on computers), unless the player already chose to be there.
+    view.zb = best;
+    const minAuto = view.touch ? 0.6 : 0.5;
+    let tope = best;
+    while (tope + 1 < view.levels.length && view.levels[tope + 1] >= minAuto - 1e-6) tope++;
+    view.zi = Math.min(Math.max(best, tope), best + view.auto);
     const k = ks[view.zi];
     const sc = k / dpr;
     view.s = sc;
@@ -1451,6 +1494,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     // Shown at exactly D screen pixels per canvas pixel.
     canvas.style.width = `${(w * D) / dpr}px`;
     canvas.style.height = `${(h * D) / dpr}px`;
+    suaveLejos = r < 1 - 1e-6;
+    LT.suavizar(suaveLejos);
     gPantalla.imageSmoothingEnabled = false;
   }
   /**
@@ -4637,18 +4682,36 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
       touch.y = Math.sin(p.rumbo + off);
       syncInput();
     } else turnK = 0;
-    // Auto zoom by speed: past ~78% of top speed (or on nitro) the camera steps out to
-    // see what's coming; below ~55% it comes back. Hysteresis and a pause between
-    // changes, so it doesn't pump.
+    // Auto zoom: up to two steps out from the player's own zoom. One for speed (past
+    // ~78% of top speed or on nitro; back below ~55%), one for a fight at the edge of
+    // the view (a fighter or a missile after me, closer than a screen but not in the
+    // middle of it). Out quickly, in only after ~2.5 s of calm and one step at a time,
+    // so it doesn't pump. fit() never lets it reach the far levels where sprites are specks.
     autoZoomT = Math.max(0, autoZoomT - dt);
-    if (view.autoOn && s.mode === 'play' && !s.attract && !s.dead && autoZoomT <= 0) {
+    if (view.autoOn && s.mode === 'play' && !s.attract && !s.dead) {
       const vRel = hyp(p.vx, p.vy) / FV.PARAMS[s.spec.id].velMax;
-      const quiere = s.despegue ? 0 : s.nitroT > 0 || vRel > 0.78 ? 1 : vRel < 0.55 ? 0 : view.auto;
-      if (quiere !== view.auto) {
-        view.auto = quiere;
-        autoZoomT = 2.2;
-        zoomSuave(() => fit());
-      }
+      autoVel = s.nitroT > 0 || vRel > 0.78 ? 1 : vRel < 0.55 ? 0 : autoVel;
+      const quiere = s.despegue ? 0 : Math.min(2, autoVel + (peligroAlBorde(p) ? 1 : 0));
+      if (quiere > view.auto) {
+        autoCalma = 0;
+        if (autoZoomT <= 0) {
+          view.auto = quiere;
+          autoZoomT = 0.9;
+          zoomSuave(() => fit());
+        }
+      } else if (quiere < view.auto) {
+        autoCalma += dt;
+        if (autoCalma > 2.5 && autoZoomT <= 0) {
+          view.auto--;
+          autoCalma = 0;
+          autoZoomT = 1.4;
+          zoomSuave(() => fit());
+        }
+      } else autoCalma = 0;
+    } else if (view.auto && (s.despegue || s.mode !== 'play')) {
+      view.auto = 0;
+      autoVel = 0;
+      fit();
     }
     // PC mouse: the nose follows the cursor (re-aimed every frame, the plane moves under it).
     if (raton && !turn && s.mode === 'play' && !s.dead && !s.attract) {
@@ -6220,6 +6283,9 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
     pedirFondo(P);
   }
   function draw() {
+    // World sprites shrink with filtering at the farthest zoom; the texts and markers on top
+    // are drawn enlarged, and stay crisp (smoothing goes off again before them, below).
+    suaveLejos = view.rx < 1 - 1e-6;
     g = gPantalla;
     const { vw, vh } = view;
     // Everything is drawn in virtual pixels; the canvas may have fewer real ones (quality, see `fit`).
@@ -6876,6 +6942,8 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
 
     // Floating score text (cached sprites with an eased pop: jugo.ts).
     // Scaled like the radar and the bubble, so they stay readable on PC at far zooms.
+    suaveLejos = false;
+    g.imageSmoothingEnabled = false;
     dibujarPops(g, s.pops, sx, sy, vw, still || s.calma, clamp(Math.round(2 / view.s), 1, 6));
 
     // Edge arrowheads for what matters off screen, at least 2 px a pixel-step so they read on
@@ -6915,6 +6983,56 @@ export function createVuelo(canvas: HTMLCanvasElement, box: HTMLElement, hooks: 
         } else flecha(x, y, '#22183f', f.jefa ? P.gold : '#c4a8ff', '#fff8e7');
         if (++n >= 6) break;
       }
+    }
+
+    // Far zoom: the sprites shrink to a few screen pixels (a fighter is ~8 CSS px at 1/3), so
+    // the player and the enemies get markers that keep their size on screen. They fade in
+    // from 0.85 CSS px per art pixel down to 0.55, where the sprites alone stop reading.
+    const lejos = clamp((0.85 - view.s) / 0.3, 0, 1);
+    if (lejos > 0 && s.mode === 'play' && !s.dead && !s.attract) {
+      const u = uBorde;
+      g.globalAlpha = lejos;
+      // Me: four corner brackets (dark rim, mint core), breathing a little.
+      const px = Math.round(sx(p.x)), py = Math.round(sy(p.y));
+      const r = (6 + (still || s.calma ? 0 : Math.floor(s.t * 3) % 2)) * u;
+      for (const [ex, ey] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const cx = px + ex * r, cy = py + ey * r;
+        const x0 = ex < 0 ? cx : cx - 3 * u, y0 = ey < 0 ? cy : cy - 3 * u;
+        A.R(g, x0 - u, (ey < 0 ? cy : cy - u) - u, 5 * u, 3 * u, '#14102a');
+        A.R(g, (ex < 0 ? cx : cx - u) - u, y0 - u, 3 * u, 5 * u, '#14102a');
+        A.R(g, x0, ey < 0 ? cy : cy - u, 3 * u, u, '#7af0a0');
+        A.R(g, ex < 0 ? cx : cx - u, y0, u, 3 * u, '#7af0a0');
+      }
+      // Enemy fighters on screen: a small down-pointing marker above each one; red and
+      // blinking while it locks on to me, gold for the boss.
+      for (const f of s.fighters) {
+        const x = Math.round(sx(f.a.x)), y = Math.round(sy(f.a.y));
+        if (fuera(x, y)) continue;
+        const fija = f.avisoMisil > 0;
+        if (fija && !(Math.floor(s.t * 10) % 2)) continue;
+        const c = fija ? P.red : f.jefa ? P.gold : '#c4a8ff';
+        const top = y - 5 * u - (f.jefa ? 3 * u : 0);
+        A.R(g, x - 3 * u, top - 3 * u, 7 * u, u, '#22183f');
+        A.R(g, x - 3 * u, top - 2 * u, u, u, '#22183f');
+        A.R(g, x + 3 * u, top - 2 * u, u, u, '#22183f');
+        A.R(g, x - 2 * u, top - 2 * u, 5 * u, u, c);
+        A.R(g, x - 2 * u, top - u, u, u, '#22183f');
+        A.R(g, x + 2 * u, top - u, u, u, '#22183f');
+        A.R(g, x - u, top - u, 3 * u, u, c);
+        A.R(g, x - u, top, 3 * u, u, '#22183f');
+        A.R(g, x, top, u, u, fija ? P.white : c);
+      }
+      // Missiles chasing me, on screen: a blinking red dot with a dark rim.
+      if (Math.floor(s.t * 8) % 2) {
+        for (const sh of s.shots) {
+          if (!sh.enemy || sh.tgt !== p || sh.m.t < 0) continue;
+          const x = Math.round(sx(sh.m.x)), y = Math.round(sy(sh.m.y));
+          if (fuera(x, y)) continue;
+          A.R(g, x - 2 * u, y - 2 * u, 4 * u, 4 * u, '#3a1a2a');
+          A.R(g, x - u, y - u, 2 * u, 2 * u, P.red);
+        }
+      }
+      g.globalAlpha = 1;
     }
 
     // Missiles coming at me from off screen: big red arrowheads, blinking.
